@@ -1,0 +1,312 @@
+@if (created(); as c) {
+  <app-page-header title="Client created" [description]="c.client.displayName + ' (' + c.client.clientId + ')'" />
+  <app-secret-reveal [secret]="c.secret" label="Client secret" title="Store the client secret" (done)="finishCreate()" />
+} @else {
+  <app-page-header [title]="client.value()?.displayName ?? (id() ? 'Client' : 'New OIDC / OAuth client')" backLink="/clients" backLabel="Clients"
+    [description]="id() ? undefined : 'Register an application that signs users in or requests tokens.'">
+    @if (client.value(); as cl) {
+      <span meta class="btn-row mt-2"><app-status [value]="cl.status" /><span class="badge">{{ cl.clientType }}</span>
+        @if (cl.idTokenEncryptionEnabled) { <span class="badge badge-info">ID tokens encrypted</span> }
+        <span class="small muted">Application: <a [routerLink]="['/applications', cl.applicationId]">{{ cl.applicationName }}</a></span></span>
+    }
+    @if (client.value(); as cl) {
+      @if (session.canWrite()) {
+        <button type="button" class="btn" (click)="toggleStatus(cl)"><app-icon name="power" />{{ cl.status === 'Active' ? 'Disable' : 'Enable' }}</button>
+        <button type="button" class="btn btn-danger" (click)="remove(cl)"><app-icon name="trash" />Delete</button>
+      }
+    }
+  </app-page-header>
+
+  <app-async [state]="client.state()" [error]="client.error()" [hasValue]="!id() || !!client.value()" what="client" (retry)="client.load()">
+    @if (revealedSecret(); as s) {
+      <app-secret-reveal [secret]="s" label="Client secret" title="New client secret" (done)="revealedSecret.set(null)" />
+    }
+
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate aria-label="Client settings">
+      <app-form-errors [problem]="formErrors()" />
+
+      @if (!id()) {
+        <app-stepper label="Create client steps" [steps]="steps" [(current)]="step" [validate]="validateStep" finishLabel="Create client"
+          busyLabel="Creating..." [busy]="saving()" (finished)="save()" (cancelled)="cancel()">
+          @switch (steps[step()].id) {
+            @case ('app') { <ng-container [ngTemplateOutlet]="secApp" /> }
+            @case ('type') { <ng-container [ngTemplateOutlet]="secType" /> }
+            @case ('uris') { <ng-container [ngTemplateOutlet]="secUris" /> }
+            @case ('scopes') { <ng-container [ngTemplateOutlet]="secScopes" /> }
+            @case ('tokens') { <ng-container [ngTemplateOutlet]="secTokens" /> }
+            @case ('review') { <ng-container [ngTemplateOutlet]="secReview" /> }
+          }
+        </app-stepper>
+      } @else {
+        <section class="card">
+          <app-tabs label="Client settings" prefix="cl" [tabs]="tabs" [selected]="tab()" (selectedChange)="tab.set($event)" />
+          <div role="tabpanel" [id]="'cl-panel-' + tab()" [attr.aria-labelledby]="'cl-tab-' + tab()">
+            @switch (tab()) {
+              @case ('app') { <ng-container [ngTemplateOutlet]="secApp" /> }
+              @case ('type') { <ng-container [ngTemplateOutlet]="secType" /> }
+              @case ('uris') { <ng-container [ngTemplateOutlet]="secUris" /> }
+              @case ('scopes') { <ng-container [ngTemplateOutlet]="secScopes" /> }
+              @case ('tokens') { <ng-container [ngTemplateOutlet]="secTokens" /> }
+              @case ('secrets') { <ng-container [ngTemplateOutlet]="secSecrets" /> }
+              @case ('integration') { <ng-container [ngTemplateOutlet]="secIntegration" /> }
+            }
+            @if (session.canWrite() && tab() !== 'secrets' && tab() !== 'integration') {
+              <div class="btn-row form-actions">
+                <button type="submit" class="btn btn-primary" [disabled]="saving()">{{ saving() ? 'Saving...' : 'Save changes' }}</button>
+                <a class="btn" routerLink="/clients">Cancel</a>
+                <span class="small muted">Saves the settings on all tabs.</span>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- ===== Section templates (shared by the create wizard and the edit tabs) ===== -->
+      <ng-template #secApp>
+        @if (id()) {
+          <p class="muted">This client belongs to <strong>{{ client.value()?.applicationName }}</strong>.</p>
+          <app-field label="Client ID" hint="Public identifier sent by the application. Cannot be changed.">
+            <input appControl class="input mono" formControlName="clientId" readonly />
+          </app-field>
+        } @else {
+          <div class="radio-row" role="radiogroup" aria-label="Application">
+            <label class="check"><input type="radio" formControlName="appMode" value="existing" /> Add to an existing application</label>
+            <label class="check"><input type="radio" formControlName="appMode" value="new" /> Create a new application</label>
+          </div>
+          <div class="form-grid">
+            @if (appMode() === 'existing') {
+              <app-field label="Application" [required]="true">
+                <app-typeahead formControlName="applicationId" [options]="appOptions()" placeholder="Search applications" emptyText="No applications match" />
+              </app-field>
+            } @else {
+              <app-field label="New application name" [required]="true" hint="An OIDC application is created with this name.">
+                <input appControl class="input" formControlName="newApplicationName" autocomplete="off" />
+              </app-field>
+            }
+            <app-field label="Client ID" [optional]="true" hint="Leave blank to generate a random identifier. Letters, digits, . _ ~ - only.">
+              <input appControl class="input mono" formControlName="clientId" autocomplete="off" spellcheck="false" />
+            </app-field>
+          </div>
+        }
+        <app-field label="Display name" [required]="true" hint="Shown to users on consent, device activation and QR approval screens.">
+          <input appControl class="input" formControlName="displayName" autocomplete="off" />
+        </app-field>
+      </ng-template>
+
+      <ng-template #secType>
+        <fieldset class="plain-fieldset">
+          <legend class="label">Client type</legend>
+          <div class="choice-grid">
+            <label class="choice" [class.selected]="clientType() === 'Confidential'">
+              <input type="radio" formControlName="clientType" value="Confidential" />
+              <span><strong>Confidential</strong><br /><span class="small muted">Runs on a server and can keep a secret (web apps, daemons, APIs).</span></span>
+            </label>
+            <label class="choice" [class.selected]="clientType() === 'Public'">
+              <input type="radio" formControlName="clientType" value="Public" />
+              <span><strong>Public</strong><br /><span class="small muted">Runs on user devices and cannot keep a secret (SPAs, mobile, desktop, CLIs). PKCE is enforced.</span></span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="plain-fieldset" formGroupName="grants" [attr.aria-describedby]="grantError() ? 'grants-error' : null">
+          <legend class="label mt-4">Grant types</legend>
+          @for (g of grants; track g.value) {
+            <label class="check" [class.is-disabled]="clientType() === 'Public' && !g.publicAllowed">
+              <input type="checkbox" [formControlName]="grantKeys[g.value]" />
+              <span>{{ g.label }}<br /><span class="small muted">{{ g.description }}
+                @if (clientType() === 'Public' && !g.publicAllowed) { <strong>Not available for public clients.</strong> }</span></span>
+            </label>
+          }
+          @if (grantError(); as e) { <p class="error-text" id="grants-error" role="alert"><app-icon name="alert" [size]="14" /> {{ e }}</p> }
+        </fieldset>
+
+        @if (grantState().deviceCode) {
+          <div class="alert alert-warning" role="note">
+            <app-icon name="alert" />
+            <div><strong>Device code phishing risk</strong>
+              An attacker can start a device flow and trick a user into entering the code, receiving tokens for the victim.
+              By default the <code>/activate</code> page shows users an extra warning with this client's name and requested scopes.
+              Only mark this client as trusted if it is a first-party device you control.
+              <label class="check mt-2"><input type="checkbox" formControlName="deviceCodeTrusted" />
+                Trusted first-party device client (suppress the extra activation warning)</label>
+            </div>
+          </div>
+        }
+
+        <label class="check mt-4"><input type="checkbox" formControlName="requirePkce" />
+          <span>Require PKCE (S256)<br /><span class="small muted">
+            @if (clientType() === 'Public') { Always required for public clients. } @else { Strongly recommended for all authorization-code clients. }</span></span>
+        </label>
+      </ng-template>
+
+      <ng-template #secUris>
+        <app-field label="Redirect URIs" [required]="grantState().authCode" [optional]="!grantState().authCode"
+          hint="One per line. Exact match. https:// required; http:// only for localhost; private-use schemes like com.example.app:/callback for native apps.">
+          <textarea appControl class="textarea" formControlName="redirectUris" rows="4" spellcheck="false" placeholder="https://app.example.com/signin-oidc"></textarea>
+        </app-field>
+        <app-field label="Post-logout redirect URIs" [optional]="true" hint="One per line. Where users may be sent after signing out.">
+          <textarea appControl class="textarea" formControlName="postLogoutRedirectUris" rows="3" spellcheck="false" placeholder="https://app.example.com/signout-callback-oidc"></textarea>
+        </app-field>
+      </ng-template>
+
+      <ng-template #secScopes>
+        <p class="muted small">Scopes this client may request. Selected: <strong>{{ selectedScopes().length }}</strong></p>
+        <div class="field">
+          <label for="scope-filter">Filter scopes</label>
+          <input id="scope-filter" class="input" type="search" [value]="scopeFilter()" (input)="onScopeFilter($event)" placeholder="Type to filter" />
+        </div>
+        @if (scopes.error(); as e) { <app-error-state [error]="e" what="scopes" (retry)="scopes.load()" /> }
+        @if (scopes.loading()) { <p class="muted" role="status">Loading scopes...</p> }
+        @for (group of scopeGroups(); track group.label) {
+          <fieldset class="plain-fieldset scope-group">
+            <legend class="label">{{ group.label }}</legend>
+            <div class="check-grid">
+              @for (s of group.scopes; track s.id) {
+                <label class="check"><input type="checkbox" [checked]="isScopeSelected(s.name)" [disabled]="form.disabled"
+                  (change)="onScopeChange(s.name, $event)" />
+                  <span><span class="mono">{{ s.name }}</span>@if (s.description) {<br /><span class="small muted">{{ s.description }}</span>}</span></label>
+              }
+            </div>
+          </fieldset>
+        } @empty {
+          @if (scopes.value()) { <p class="muted">No scopes match.</p> }
+        }
+        @if (unknownScopes().length) {
+          <div class="alert alert-warning"><app-icon name="alert" /><div><strong>Unknown scopes</strong>
+            These scopes are allowed for the client but no longer exist in the catalogue:
+            @for (s of unknownScopes(); track s) { <button type="button" class="badge badge-warning chip" (click)="toggleScope(s, false)" [disabled]="form.disabled">{{ s }} <app-icon name="close" [size]="12" /><span class="sr-only">remove</span></button> }
+          </div></div>
+        }
+        <label class="check mt-4"><input type="checkbox" formControlName="includeRolesInTokens" />
+          <span>Include roles and permissions in tokens<br /><span class="small muted">Adds <code>roles</code>/<code>permissions</code> claims for this application to ID and access tokens.</span></span></label>
+      </ng-template>
+
+      <ng-template #secTokens>
+        <h3>Token lifetimes</h3>
+        <div class="form-grid">
+          <app-field label="Access token lifetime (seconds)" [optional]="true" [hint]="defaultHint(settings.value()?.accessTokenLifetimeSeconds)">
+            <input appControl class="input" type="number" min="60" max="86400" step="60" formControlName="accessTokenLifetimeSeconds" />
+          </app-field>
+          <app-field label="Refresh token lifetime (seconds)" [optional]="true" [hint]="defaultHint(settings.value()?.refreshTokenLifetimeSeconds)">
+            <input appControl class="input" type="number" min="300" step="3600" formControlName="refreshTokenLifetimeSeconds" />
+          </app-field>
+          <app-field label="Refresh token idle timeout (seconds)" [optional]="true" [hint]="defaultHint(settings.value()?.refreshTokenIdleSeconds)">
+            <input appControl class="input" type="number" min="300" step="3600" formControlName="refreshTokenIdleSeconds" />
+          </app-field>
+        </div>
+        <h3 class="mt-4">Token encryption</h3>
+        <app-encryption-key [enabled]="form.controls.idTokenEncryptionEnabled" [key]="form.controls.idTokenEncryptionKey"
+          [keyInfo]="client.value()?.idTokenEncryptionKeyInfo" toggleLabel="Encrypt ID tokens (JWE)"
+          toggleHint="ID tokens are signed, then encrypted with the client's public key so only this client can read them (nested JWS in JWE). The client library must support decrypting ID tokens."
+          [keyManagement]="settings.value()?.jwe?.keyManagement" [contentEncryption]="settings.value()?.jwe?.contentEncryption" />
+      </ng-template>
+
+      <ng-template #secReview>
+        @let v = form.getRawValue();
+        <p class="muted">Check the settings below. Use Edit to change a step; nothing is saved until you choose Create client.</p>
+        <div class="review">
+          <section class="review-section" aria-labelledby="rv-app">
+            <div class="review-head"><h3 id="rv-app">Application</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(0)">Edit<span class="sr-only"> application</span></button></div>
+            <dl class="kv"><dt>Application</dt><dd>{{ appName() }}</dd><dt>Display name</dt><dd>{{ v.displayName }}</dd>
+              <dt>Client ID</dt><dd class="mono">{{ v.clientId || 'Generated on save' }}</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="rv-type">
+            <div class="review-head"><h3 id="rv-type">Type and grants</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(1)">Edit<span class="sr-only"> type and grants</span></button></div>
+            <dl class="kv"><dt>Client type</dt><dd>{{ v.clientType }}</dd>
+              <dt>Grant types</dt><dd>{{ selectedGrantLabels().join(', ') || 'None' }}</dd>
+              <dt>PKCE</dt><dd>{{ v.clientType === 'Public' || v.requirePkce ? 'Required' : 'Not required' }}</dd>
+              @if (v.grants.deviceCode) { <dt>Device code trust</dt><dd>{{ v.deviceCodeTrusted ? 'Trusted first-party (no extra warning)' : 'Untrusted (extra warning shown)' }}</dd> }</dl>
+          </section>
+          <section class="review-section" aria-labelledby="rv-uris">
+            <div class="review-head"><h3 id="rv-uris">Redirect URIs</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(2)">Edit<span class="sr-only"> redirect URIs</span></button></div>
+            <dl class="kv"><dt>Redirect URIs</dt><dd>@for (u of lines(v.redirectUris); track u) { <div class="mono small">{{ u }}</div> } @empty { None }</dd>
+              <dt>Post-logout</dt><dd>@for (u of lines(v.postLogoutRedirectUris); track u) { <div class="mono small">{{ u }}</div> } @empty { None }</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="rv-scopes">
+            <div class="review-head"><h3 id="rv-scopes">Scopes</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(3)">Edit<span class="sr-only"> scopes</span></button></div>
+            <dl class="kv"><dt>Allowed scopes</dt><dd><span class="badge-list">@for (s of v.allowedScopes; track s) { <span class="badge mono">{{ s }}</span> } @empty { None }</span></dd>
+              <dt>Roles in tokens</dt><dd>{{ v.includeRolesInTokens ? 'Yes' : 'No' }}</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="rv-tokens">
+            <div class="review-head"><h3 id="rv-tokens">Tokens and encryption</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(4)">Edit<span class="sr-only"> tokens and encryption</span></button></div>
+            <dl class="kv"><dt>Access token</dt><dd>{{ v.accessTokenLifetimeSeconds ? (v.accessTokenLifetimeSeconds | duration) : 'Platform default' }}</dd>
+              <dt>Refresh token</dt><dd>{{ v.refreshTokenLifetimeSeconds ? (v.refreshTokenLifetimeSeconds | duration) : 'Platform default' }}</dd>
+              <dt>ID token encryption</dt><dd>{{ v.idTokenEncryptionEnabled ? 'Enabled (RSA-OAEP, A256CBC-HS512)' : 'Off' }}</dd></dl>
+          </section>
+        </div>
+      </ng-template>
+    </form>
+
+    <ng-template #secSecrets>
+      @if (client.value(); as cl) {
+        @if (cl.clientType === 'Confidential') {
+          <div class="card-header"><h2>Client secrets</h2>
+            @if (session.canWrite()) { <button type="button" class="btn" (click)="openSecretDialog()"><app-icon name="plus" />New secret</button> }</div>
+          <p class="small muted">Secrets are shown once at creation. Create a new secret before revoking the old one to rotate without downtime.</p>
+          <app-data-table caption="Client secrets" [columns]="secretCols" state="ready" emptyTitle="No secrets" emptyText="This confidential client cannot authenticate until a secret is created.">
+            <ng-template [appRows]="cl.secrets" let-s>
+              <td class="mono">...{{ s.hint }}</td>
+              <td>{{ s.description || '-' }}</td>
+              <td [title]="s.createdAt | isoUtc">{{ s.createdAt | dateTime }}</td>
+              <td [title]="s.expiresAt | isoUtc">{{ s.expiresAt | dateTime: 'Never' }}</td>
+              <td [title]="s.lastUsedAt | isoUtc">{{ s.lastUsedAt | relTime: 'Never' }}</td>
+              <td><app-status [value]="secretState(s)" /></td>
+              <td class="row-actions">@if (session.canWrite() && !s.revokedAt) {
+                <button type="button" class="btn btn-sm" (click)="revokeSecret(cl, s)">Revoke<span class="sr-only"> secret ending {{ s.hint }}</span></button>
+              }</td>
+            </ng-template>
+          </app-data-table>
+        } @else {
+          <p class="muted">Public clients do not use secrets. They authenticate with PKCE only.</p>
+        }
+      }
+    </ng-template>
+
+    <ng-template #secIntegration>
+      @if (client.value(); as cl) {
+        <p class="small muted">Give these values to the application developer. Most libraries only need the issuer (discovery) and client ID.</p>
+        @if (integration.error(); as e) { <app-error-state [error]="e" what="integration details" (retry)="integration.load()" /> }
+        @if (integration.value(); as i) {
+          <dl class="kv">
+            <dt>Client ID</dt><dd><app-copy-field [value]="cl.clientId" label="client ID" /></dd>
+            <dt>Issuer</dt><dd><app-copy-field [value]="i.issuer" label="issuer" /></dd>
+            <dt>Discovery document</dt><dd><app-copy-field [value]="i.discoveryUrl" label="discovery URL" /></dd>
+            <dt>Authorization endpoint</dt><dd><app-copy-field [value]="i.authorizeUrl" label="authorization endpoint" /></dd>
+            <dt>Token endpoint</dt><dd><app-copy-field [value]="i.tokenUrl" label="token endpoint" /></dd>
+            <dt>UserInfo endpoint</dt><dd><app-copy-field [value]="i.userinfoUrl" label="userinfo endpoint" /></dd>
+            <dt>JWKS</dt><dd><app-copy-field [value]="i.jwksUrl" label="JWKS URL" /></dd>
+            @if (cl.allowedGrantTypes.includes('urn:ietf:params:oauth:grant-type:device_code')) {
+              <dt>Device authorization endpoint</dt><dd><app-copy-field [value]="i.deviceAuthorizationUrl" label="device authorization endpoint" /></dd>
+            }
+            <dt>End-session (logout)</dt><dd><app-copy-field [value]="i.logoutUrl" label="logout URL" /></dd>
+            <dt>Client authentication</dt><dd>{{ cl.clientType === 'Public' ? 'None (public client, PKCE required)' : 'client_secret_basic or client_secret_post' }}</dd>
+            <dt>ID token encryption</dt><dd>{{ cl.idTokenEncryptionEnabled ? 'JWE: RSA-OAEP with A256CBC-HS512 (decrypt with the client private key)' : 'Off' }}</dd>
+          </dl>
+        } @else if (integration.loading()) { <p class="muted" role="status">Loading...</p> }
+      }
+    </ng-template>
+
+    @if (client.value(); as cl) {
+      <dialog class="modal" #secretDlg aria-labelledby="new-secret-h">
+        <form (submit)="$event.preventDefault(); createSecret(cl)">
+          <h2 id="new-secret-h">New client secret</h2>
+          <div class="field">
+            <label for="ns-desc">Description <span class="muted small">(optional)</span></label>
+            <input id="ns-desc" class="input" [value]="newSecretDesc()" (input)="onInput($event.target, newSecretDesc.set)" placeholder="e.g. production deployment 2026-Q4" />
+          </div>
+          <div class="field">
+            <label for="ns-exp">Expires after</label>
+            <select id="ns-exp" class="select" [value]="newSecretDays()" (change)="onInput($event.target, newSecretDays.set)">
+              <option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option>
+              <option value="365">1 year</option><option value="730">2 years</option><option value="0">Never (not recommended)</option>
+            </select>
+          </div>
+          <div class="btn-row dialog-actions">
+            <button type="button" class="btn" (click)="secretDlg.close()">Cancel</button>
+            <button type="submit" class="btn btn-primary" [disabled]="creatingSecret()">{{ creatingSecret() ? 'Creating...' : 'Create secret' }}</button>
+          </div>
+        </form>
+      </dialog>
+    }
+  </app-async>
+}

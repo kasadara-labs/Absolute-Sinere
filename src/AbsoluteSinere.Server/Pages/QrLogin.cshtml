@@ -1,0 +1,37 @@
+@page "/login/qr"
+@using AbsoluteSinere.CrossDevice
+@using Microsoft.AspNetCore.Antiforgery
+@inject LoginTransactionService Transactions
+@inject QrLoginService Qr
+@inject IAntiforgery Antiforgery
+@{
+    ViewData["Title"] = "Sign in with a QR code";
+    var txValue = HttpContext.Request.Query["tx"].ToString();
+    var tx = Guid.TryParse(txValue, out var txId) ? await Transactions.GetActiveAsync(txId, HttpContext.RequestAborted) : null;
+    if (tx is null || !await Qr.IsAvailableAsync(tx, HttpContext.RequestAborted)) { HttpContext.Response.Redirect("/error?code=" + Messages.QrUnavailable); return; }
+    var tokens = Antiforgery.GetAndStoreTokens(HttpContext);
+}
+<h1>Sign in with your phone</h1>
+<div class="app-context"><span>Continue to <strong>@tx.ApplicationName</strong></span></div>
+
+<div id="qr-panel" data-tx="@tx.Id.ToString("N")" data-af="@tokens.RequestToken" data-back="/login?tx=@tx.Id.ToString("N")">
+    <ol class="small">
+        <li>Open your phone's camera and scan the code.</li>
+        <li>Sign in on your phone if asked.</li>
+        <li>Select the number shown below, then approve.</li>
+    </ol>
+    <div class="qr-box" id="qr-image" aria-live="polite"><span class="muted">Generating code...</span></div>
+    <p class="text-center mt-4 mb-0 small muted">Number to select on your phone</p>
+    <div class="code-display" id="qr-code" aria-live="polite">--</div>
+    <p class="text-center small muted mt-2" id="qr-status" role="status">Waiting for your phone...</p>
+    <p class="text-center small muted" id="qr-timer" aria-live="off"></p>
+    <div class="btn-row mt-4">
+        <button class="btn" type="button" id="qr-refresh">New code</button>
+        <button class="btn btn-ghost" type="button" id="qr-cancel">Use another method</button>
+    </div>
+</div>
+<div class="alert alert-warning mt-4" role="note"><div><strong>Only scan codes on this screen.</strong>Never scan a sign-in QR code that someone sent you or that appears on a page you did not open yourself.</div></div>
+
+@section Scripts {
+    <script src="/js/qr-login.js" asp-append-version="true"></script>
+}

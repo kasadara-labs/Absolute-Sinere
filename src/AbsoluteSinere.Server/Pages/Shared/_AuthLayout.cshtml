@@ -1,0 +1,52 @@
+@inject AbsoluteSinere.Branding.BrandingService BrandingService
+@{
+    Context.Response.Headers.CacheControl = "no-store";
+    var brand = await BrandingService.GetAsync(Context.RequestAborted);
+    var b = brand.Settings;
+    var logo = "/branding/logo?v=" + brand.Version;
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>@(ViewData["Title"] is string t ? t + " | " : "")@b.ProductName</title>
+    <link rel="icon" href="@logo">
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+    <link rel="stylesheet" href="/css/sinere.css" asp-append-version="true">
+    <link rel="stylesheet" href="/branding.css?v=@brand.Version">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="auth-shell">
+    <aside class="auth-aside" aria-hidden="true">
+        <span class="brand"><img class="brand-logo" src="@logo" alt=""> @b.ProductName</span>
+        <div>
+            @if (!string.IsNullOrEmpty(b.Tagline)) { <h2>@b.Tagline</h2> }
+            @if (!string.IsNullOrEmpty(b.SignInText)) { <p>@b.SignInText</p> }
+        </div>
+        <p class="small">@b.SignInFooter</p>
+    </aside>
+    <main class="auth-main" id="main">
+        <div class="auth-card">
+            <span class="brand"><img class="brand-logo" src="@logo" alt=""> @b.ProductName</span>
+            <div class="card">
+                @RenderBody()
+            </div>
+            <div class="footer-links">
+                @if (!string.IsNullOrEmpty(b.SecurityNotice)) { <p class="mb-0">@b.SecurityNotice</p> }
+                @if (b.SupportUrl is not null || b.SupportEmail is not null)
+                {
+                    <div class="support-links">
+                        @if (b.SupportUrl is not null) { <a href="@b.SupportUrl" rel="noopener noreferrer" target="_blank">Help &amp; support</a> }
+                        @if (b.SupportEmail is not null) { <a href="mailto:@b.SupportEmail">@b.SupportEmail</a> }
+                    </div>
+                }
+            </div>
+        </div>
+    </main>
+</div>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

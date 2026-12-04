@@ -1,0 +1,242 @@
+<app-page-header [title]="sp.value()?.displayName ?? (id() ? 'SAML service provider' : 'New SAML service provider')" backLink="/saml" backLabel="SAML service providers"
+  [description]="id() ? undefined : 'Import the service provider metadata (optional), review the prefilled settings, then create.'">
+  @if (sp.value(); as s) {
+    <span meta class="btn-row mt-2"><app-status [value]="s.status" />
+      <span class="small muted">Application: <a [routerLink]="['/applications', s.applicationId]">{{ s.applicationName }}</a></span></span>
+  }
+  @if (sp.value(); as s) {
+    @if (session.canWrite()) {
+      <button type="button" class="btn" (click)="toggleStatus(s)"><app-icon name="power" />{{ s.status === 'Active' ? 'Disable' : 'Enable' }}</button>
+      <button type="button" class="btn btn-danger" (click)="remove(s)"><app-icon name="trash" />Delete</button>
+    }
+  }
+</app-page-header>
+
+<app-async [state]="sp.state()" [error]="sp.error()" [hasValue]="!id() || !!sp.value()" what="service provider" (retry)="sp.load()">
+  <div class="layout-aside">
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate aria-label="Service provider settings">
+      <app-form-errors [problem]="formErrors()" />
+      @if (!id()) {
+        <app-stepper label="Add SAML service provider steps" [steps]="steps" [(current)]="step" [validate]="validateStep"
+          finishLabel="Create service provider" busyLabel="Creating..." [busy]="saving()" (finished)="save()" (cancelled)="cancel()">
+          @switch (steps[step()].id) {
+            @case ('import') { <ng-container [ngTemplateOutlet]="secImport" /> }
+            @case ('basics') { <ng-container [ngTemplateOutlet]="secBasics" /> }
+            @case ('certs') { <ng-container [ngTemplateOutlet]="secCerts" /> }
+            @case ('attrs') { <ng-container [ngTemplateOutlet]="secAttrs" /> }
+            @case ('review') { <ng-container [ngTemplateOutlet]="secReview" /> }
+          }
+        </app-stepper>
+      } @else {
+        <section class="card">
+          <app-tabs label="Service provider settings" prefix="sp" [tabs]="tabs" [selected]="tab()" (selectedChange)="tab.set($event)" />
+          <div role="tabpanel" [id]="'sp-panel-' + tab()" [attr.aria-labelledby]="'sp-tab-' + tab()">
+            @switch (tab()) {
+              @case ('basics') { <ng-container [ngTemplateOutlet]="secBasics" /> }
+              @case ('certs') { <ng-container [ngTemplateOutlet]="secCerts" /> }
+              @case ('attrs') { <ng-container [ngTemplateOutlet]="secAttrs" /> }
+              @case ('import') { <ng-container [ngTemplateOutlet]="secImport" /> }
+            }
+            @if (session.canWrite()) {
+              <div class="btn-row form-actions">
+                <button type="submit" class="btn btn-primary" [disabled]="saving()">{{ saving() ? 'Saving...' : 'Save changes' }}</button>
+                <a class="btn" routerLink="/saml">Cancel</a>
+                <span class="small muted">Saves the settings on all tabs.</span>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <ng-template #secImport>
+        <p class="small muted">Paste the SP metadata or give its URL to prefill the next steps. Nothing is saved until you
+          {{ id() ? 'save' : 'create the service provider' }}. You can also skip this and enter the values by hand.</p>
+        @if (session.canWrite()) {
+          <app-tabs label="Metadata source" prefix="imp" [tabs]="[{ id: 'xml', label: 'Paste XML' }, { id: 'url', label: 'From URL' }]"
+            [selected]="importMode()" (selectedChange)="importMode.set($event)" />
+          @if (importMode() === 'xml') {
+            <div role="tabpanel" id="imp-panel-xml" aria-labelledby="imp-tab-xml" class="field">
+              <label for="imp-xml">Metadata XML</label>
+              <textarea id="imp-xml" class="textarea" rows="6" spellcheck="false" [value]="importXml()" (input)="onImportInput($event, importXml.set)"
+                placeholder='<md:EntityDescriptor entityID="...">...' [attr.aria-invalid]="importError() ? 'true' : null" aria-describedby="imp-err"></textarea>
+            </div>
+          } @else {
+            <div role="tabpanel" id="imp-panel-url" aria-labelledby="imp-tab-url" class="field">
+              <label for="imp-url">Metadata URL</label>
+              <input id="imp-url" class="input" type="url" spellcheck="false" [value]="importUrl()" (input)="onImportInput($event, importUrl.set)"
+                (keydown.enter)="$event.preventDefault(); importMetadata()"
+                placeholder="https://sp.example.com/saml/metadata" [attr.aria-invalid]="importError() ? 'true' : null" aria-describedby="imp-url-hint imp-err" />
+              <span class="hint" id="imp-url-hint">The server fetches the document over https.</span>
+            </div>
+          }
+          <p class="error-text" id="imp-err" role="alert">@if (importError(); as e) { <app-icon name="alert" [size]="14" /> {{ e }} }</p>
+          <div class="btn-row">
+            <button type="button" class="btn" [disabled]="importing()" (click)="importMetadata()">{{ importing() ? 'Importing...' : 'Import and prefill' }}</button>
+            @if (imported()) { <span class="small text-success" role="status"><app-icon name="check" [size]="14" /> Prefilled - review the next {{ id() ? 'tabs' : 'steps' }}</span> }
+          </div>
+        }
+      </ng-template>
+
+      <ng-template #secBasics>
+        @if (!id()) {
+          <div class="radio-row" role="radiogroup" aria-label="Application">
+            <label class="check"><input type="radio" formControlName="appMode" value="existing" /> Add to an existing application</label>
+            <label class="check"><input type="radio" formControlName="appMode" value="new" /> Create a new application</label>
+          </div>
+          @if (appMode() === 'existing') {
+            <app-field label="Application" [required]="true">
+              <app-typeahead formControlName="applicationId" [options]="appOptions()" placeholder="Search applications" emptyText="No applications match" />
+            </app-field>
+          } @else {
+            <app-field label="New application name" [required]="true"><input appControl class="input" formControlName="newApplicationName" /></app-field>
+          }
+        }
+        <div class="form-grid">
+          <app-field label="Display name" [required]="true"><input appControl class="input" formControlName="displayName" autocomplete="off" /></app-field>
+          <app-field label="Entity ID" [required]="true" hint="The SP's unique SAML identifier (URL or URN) from its metadata.">
+            <input appControl class="input mono" formControlName="entityId" spellcheck="false" />
+          </app-field>
+        </div>
+        <app-field label="Metadata URL" [optional]="true" hint="Where the SP publishes its metadata (kept for reference / refresh).">
+          <input appControl class="input" type="url" formControlName="metadataUrl" spellcheck="false" />
+        </app-field>
+
+        <h3 class="mt-4">Assertion Consumer Service (ACS) endpoints</h3>
+        <p class="small muted">Where the identity provider posts SAML responses. Exactly one endpoint is the default.</p>
+        <div formArrayName="acsEndpoints" class="stack">
+          @for (row of acs.controls; track row; let i = $index) {
+            <div class="repeat-row" [formGroupName]="i" role="group" [attr.aria-label]="'ACS endpoint ' + (i + 1)">
+              <app-field label="Index" class="w-index"><input appControl class="input" type="number" min="0" formControlName="index" /></app-field>
+              <app-field label="URL" [required]="true" class="grow"><input appControl class="input mono" type="url" formControlName="url" spellcheck="false" placeholder="https://sp.example.com/saml/acs" /></app-field>
+              <label class="check row-check"><input type="radio" name="acs-default" [checked]="defaultAcs() === i" [disabled]="form.disabled" (change)="setDefaultAcs(i)" /> Default</label>
+              @if (session.canWrite() && acs.length > 1) {
+                <button type="button" class="btn btn-ghost btn-sm row-remove" (click)="removeAcs(i)"><app-icon name="trash" [size]="16" /><span class="sr-only">Remove ACS endpoint {{ i + 1 }}</span></button>
+              }
+            </div>
+          }
+        </div>
+        @if (session.canWrite()) { <button type="button" class="btn btn-sm mt-2" (click)="addAcs()"><app-icon name="plus" [size]="16" />Add endpoint</button> }
+      </ng-template>
+
+      <ng-template #secCerts>
+        <h3>SP signing certificates</h3>
+        <p class="small muted">Used to verify signed AuthnRequests and logout requests from the service provider.
+          To roll over a certificate without downtime: add the new certificate and save, let the SP switch to it, then remove the old one.</p>
+        @if (existingCerts().length) {
+          <app-data-table caption="Signing certificates" [columns]="certCols" state="ready">
+            <ng-template [appRows]="certRows()" let-c>
+              <td class="small">{{ c.subject }}</td>
+              <td [title]="c.notAfter | isoUtc">{{ c.notAfter | dateTime }}
+                @if ((certExpiry(c) ?? 999) < 0) { <app-status value="Expired" /> } @else if ((certExpiry(c) ?? 999) <= 30) { <app-status value="Expiring" /> }</td>
+              <td><app-copy-field [value]="c.thumbprint" label="certificate thumbprint" /></td>
+              <td class="row-actions">@if (session.canWrite()) {
+                <button type="button" class="btn btn-sm btn-ghost" (click)="removeExistingCert(c.thumbprint)"><app-icon name="trash" [size]="16" /><span class="sr-only">Remove certificate {{ c.subject }}</span></button>
+              }</td>
+            </ng-template>
+          </app-data-table>
+        }
+        <div formArrayName="newCertificates" class="stack mt-4">
+          @for (ctrl of newCerts.controls; track ctrl; let i = $index) {
+            <div class="repeat-row">
+              <app-field [label]="'New certificate ' + (i + 1)" class="grow" hint="PEM or base64 DER. Subject and expiry are shown after saving.">
+                <textarea appControl class="textarea" rows="4" [formControlName]="i" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+              </app-field>
+              @if (session.canWrite()) {
+                <button type="button" class="btn btn-ghost btn-sm row-remove" (click)="removeNewCert(i)"><app-icon name="trash" [size]="16" /><span class="sr-only">Remove new certificate {{ i + 1 }}</span></button>
+              }
+            </div>
+          }
+        </div>
+        @if (session.canWrite()) { <button type="button" class="btn btn-sm mt-2" (click)="addCert()"><app-icon name="plus" [size]="16" />Add certificate</button> }
+        @if (crossError('certs'); as e) { <p class="error-text mt-2" role="alert"><app-icon name="alert" [size]="14" /> {{ e }}</p> }
+
+        <fieldset class="plain-fieldset mt-4">
+          <legend class="label">Signing policy</legend>
+          <label class="check"><input type="checkbox" formControlName="signAssertion" /> <span>Sign assertions <span class="small muted">(recommended)</span></span></label>
+          <label class="check"><input type="checkbox" formControlName="signResponse" /> <span>Sign the whole response</span></label>
+          <label class="check"><input type="checkbox" formControlName="requireSignedAuthnRequests" />
+            <span>Require signed AuthnRequests<br /><span class="small muted">Rejects unsigned requests; requires the SP signing certificate above.</span></span></label>
+          @if (crossError('signing'); as e) { <p class="error-text" role="alert"><app-icon name="alert" [size]="14" /> {{ e }}</p> }
+        </fieldset>
+      </ng-template>
+
+      <ng-template #secAttrs>
+        <div class="form-grid">
+          <app-field label="NameID format" [required]="true">
+            <select appControl class="select" formControlName="nameIdFormat">
+              @for (f of nameIdFormats; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
+            </select>
+          </app-field>
+          <app-field label="Assertion lifetime (seconds)" [required]="true" hint="60-3600. Keep short; 300 is typical.">
+            <input appControl class="input" type="number" min="60" max="3600" formControlName="assertionLifetimeSeconds" />
+          </app-field>
+        </div>
+        <h3 class="mt-4">Attribute release</h3>
+        <p class="small muted">Only these user attributes are sent to the SP, under the SAML attribute names you choose.</p>
+        <div formArrayName="attributeRelease" class="stack">
+          @for (row of rules.controls; track row; let i = $index) {
+            <div class="repeat-row" [formGroupName]="i" role="group" [attr.aria-label]="'Attribute rule ' + (i + 1)">
+              <app-field label="User claim">
+                <select appControl class="select" formControlName="claim">@for (c of claims; track c) { <option [value]="c">{{ c }}</option> }</select>
+              </app-field>
+              <app-field label="SAML attribute name" [required]="true" class="grow"><input appControl class="input mono" formControlName="name" spellcheck="false" placeholder="e.g. http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress" /></app-field>
+              @if (session.canWrite()) {
+                <button type="button" class="btn btn-ghost btn-sm row-remove" (click)="removeRule(i)"><app-icon name="trash" [size]="16" /><span class="sr-only">Remove attribute rule {{ i + 1 }}</span></button>
+              }
+            </div>
+          } @empty { <p class="muted small">No attributes are released (only the NameID).</p> }
+        </div>
+        @if (session.canWrite()) { <button type="button" class="btn btn-sm mt-2" (click)="addRule()"><app-icon name="plus" [size]="16" />Add attribute</button> }
+        <label class="check mt-4"><input type="checkbox" formControlName="includeRoles" /> <span>Include application roles as a <code>roles</code> attribute</span></label>
+      </ng-template>
+
+      <ng-template #secReview>
+        @let v = form.getRawValue();
+        <p class="muted">Check the settings, then create the service provider. Use Edit to change a step.</p>
+        <div class="review">
+          <section class="review-section" aria-labelledby="srv-basics">
+            <div class="review-head"><h3 id="srv-basics">Basics and ACS</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(1)">Edit<span class="sr-only"> basics and ACS</span></button></div>
+            <dl class="kv"><dt>Application</dt><dd>{{ appName() }}</dd><dt>Display name</dt><dd>{{ v.displayName }}</dd>
+              <dt>Entity ID</dt><dd class="mono small">{{ v.entityId }}</dd>
+              <dt>ACS endpoints</dt><dd>@for (a of v.acsEndpoints; track $index) { <div class="mono small">[{{ a.index }}] {{ a.url }}@if ($index === defaultAcs()) { (default) }</div> }</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="srv-certs">
+            <div class="review-head"><h3 id="srv-certs">Certificates and signing</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(2)">Edit<span class="sr-only"> certificates and signing</span></button></div>
+            <dl class="kv"><dt>SP certificates</dt><dd>{{ existingCerts().length + v.newCertificates.length }}</dd>
+              <dt>Signing</dt><dd>{{ v.signAssertion ? 'Assertion' : '' }}{{ v.signAssertion && v.signResponse ? ' and ' : '' }}{{ v.signResponse ? 'Response' : '' }}</dd>
+              <dt>Signed AuthnRequests</dt><dd>{{ v.requireSignedAuthnRequests ? 'Required' : 'Not required' }}</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="srv-attrs">
+            <div class="review-head"><h3 id="srv-attrs">NameID and attributes</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(3)">Edit<span class="sr-only"> NameID and attributes</span></button></div>
+            <dl class="kv"><dt>NameID format</dt><dd>{{ nameIdLabel(v.nameIdFormat) }}</dd><dt>Assertion lifetime</dt><dd>{{ v.assertionLifetimeSeconds | duration }}</dd>
+              <dt>Attributes</dt><dd>@for (r of v.attributeRelease; track $index) { <div class="small"><span class="mono">{{ r.claim }}</span> -> <span class="mono">{{ r.name }}</span></div> } @empty { NameID only }</dd>
+              <dt>Roles attribute</dt><dd>{{ v.includeRoles ? 'Yes' : 'No' }}</dd></dl>
+          </section>
+        </div>
+      </ng-template>
+    </form>
+
+    <aside class="card idp-panel" aria-labelledby="idp-h">
+      <h2 id="idp-h">Identity provider metadata</h2>
+      <p class="small muted">Give the service provider these values, or its metadata URL.</p>
+      @if (idp.error(); as e) { <app-error-state [error]="e" what="IdP metadata" (retry)="idp.load()" /> }
+      @if (idp.value(); as i) {
+        <dl class="kv kv-stacked">
+          <dt>IdP entity ID</dt><dd><app-copy-field [value]="i.entityId" label="IdP entity ID" /></dd>
+          <dt>SSO URL (HTTP-Redirect / POST)</dt><dd><app-copy-field [value]="i.ssoUrl" label="SSO URL" /></dd>
+          <dt>Metadata URL</dt><dd><app-copy-field [value]="i.metadataUrl" label="metadata URL" /></dd>
+        </dl>
+        <a class="btn btn-block" [href]="downloadUrl(i)" download="idp-metadata.xml"><app-icon name="download" />Download IdP metadata (XML)</a>
+        <h3 class="mt-4">Signing certificates</h3>
+        <ul class="plain-list">
+          @for (c of i.certificates; track c.thumbprint) {
+            <li><app-status [value]="c.status" /> <span class="small">{{ c.subject }}</span><br />
+              <span class="small muted">Expires {{ c.notAfter | dateTime }}</span>
+              <app-copy-field [value]="c.thumbprint" label="certificate SHA-256 thumbprint" />
+              <app-copy-button [value]="c.base64" label="Copy certificate (Base64 DER)" text="Copy certificate" /></li>
+          } @empty { <li class="muted small">No SAML signing certificate is active. Create one under Keys and certificates.</li> }
+        </ul>
+      } @else if (idp.loading()) { <p class="muted" role="status">Loading...</p> }
+    </aside>
+  </div>
+</app-async>

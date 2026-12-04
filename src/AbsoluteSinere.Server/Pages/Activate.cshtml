@@ -1,0 +1,67 @@
+@page "/activate"
+@model ActivateModel
+@{ ViewData["Title"] = "Connect a device"; }
+
+@if (Model.Outcome == "approved")
+{
+    <h1>Device connected</h1>
+    <div class="alert alert-success" role="status"><div><strong>Access approved (@Messages.DeviceApproved)</strong>Return to your device. It will finish signing in automatically. You can close this page.</div></div>
+}
+else if (Model.Outcome == "denied")
+{
+    <h1>Request denied</h1>
+    <div class="alert alert-info" role="status"><div><strong>Request denied (@Messages.DeviceDenied)</strong>The device was not given access. If you did not start this request, no further action is needed.</div></div>
+}
+else if (Model.Outcome == "expired")
+{
+    <h1>Request expired</h1>
+    <div class="alert alert-error" role="alert"><div><strong>Error @Messages.DeviceRequestExpired</strong>This request is no longer valid. Start again on your device.</div></div>
+}
+else if (Model.Pending is { } p)
+{
+    <h1>Allow this device?</h1>
+    <p>Confirm that this code matches the code shown on your device:</p>
+    <div class="code-display" aria-label="Device code @p.UserCode">@p.UserCode</div>
+    <dl class="kv mt-4">
+        <dt>Application</dt><dd><strong>@p.Client.DisplayName</strong></dd>
+        <dt>Requested</dt><dd class="num">@p.Authorization.CreatedAt.ToString("u")</dd>
+        <dt>Expires</dt><dd class="num">@p.Authorization.ExpiresAt.ToString("u")</dd>
+    </dl>
+    <h2>It will be able to</h2>
+    <ul class="scope-list">
+        @foreach (var s in p.Scopes)
+        {
+            <li>@(s.Description ?? s.Name) <span class="muted small">(@s.Name)</span></li>
+        }
+    </ul>
+    @if (!p.Client.DeviceCodeTrusted)
+    {
+        <div class="alert alert-warning" role="note"><div><strong>Unverified application (@Messages.UnverifiedAppWarning)</strong>Only continue if you started this request yourself on a device you control.</div></div>
+    }
+    <div class="alert alert-info" role="note"><div><strong>Never approve a code someone sent you.</strong>Attackers may ask you to enter a code to gain access to your account.</div></div>
+    <form method="post" asp-page-handler="Decide">
+        <input type="hidden" name="user_code" value="@p.UserCode">
+        <div class="btn-row">
+            <button class="btn btn-primary" type="submit" name="decision" value="approve">Approve</button>
+            <button class="btn" type="submit" name="decision" value="deny">Deny</button>
+        </div>
+    </form>
+}
+else
+{
+    <h1>Connect a device</h1>
+    <p class="muted">Enter the code shown on your TV, terminal or device.</p>
+    @if (Model.ErrorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert"><div><strong>Error @Messages.DeviceCodeInvalid</strong>@Model.ErrorMessage</div></div>
+    }
+    <form method="post" asp-page-handler="Lookup" novalidate>
+        <div class="field">
+            <label for="user_code">Code</label>
+            <input class="input mono" id="user_code" name="user_code" value="@Model.UserCode" autocomplete="one-time-code" autocapitalize="characters"
+                   spellcheck="false" maxlength="16" placeholder="XXXX-XXXX" aria-invalid="@(Model.ErrorMessage is null ? "false" : "true")" required>
+            <span class="hint">8 letters, the dash is optional.</span>
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit">Continue</button>
+    </form>
+}

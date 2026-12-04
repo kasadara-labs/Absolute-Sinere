@@ -1,0 +1,24 @@
+@page "/error/{code?}"
+@inject ILogger<AbsoluteSinere.Pages.Pages_Error> Logger
+@{
+    var raw = (RouteData.Values["code"] as string) ?? HttpContext.Request.Query["code"].ToString();
+    var m = Messages.Get(string.IsNullOrEmpty(raw) ? null : raw);
+    ViewData["Title"] = m.Title;
+    HttpContext.Response.StatusCode = m.HttpStatus is >= 400 ? m.HttpStatus : 400;
+    // The code is all a user needs to report; the trace id ties it to server logs for administrators.
+    Logger.LogInformation("End-user error page {Code} trace {TraceId}", m.Code, System.Diagnostics.Activity.Current?.TraceId.ToString() ?? HttpContext.TraceIdentifier);
+}
+<h1>@m.Title</h1>
+<div class="alert alert-error" role="alert"><div>@m.Message</div></div>
+<p class="small muted mb-0">Error code - quote it when you report the problem</p>
+<div class="copy-field mb-4">
+    <span class="code-display">@m.Code</span>
+    <button type="button" class="btn btn-sm btn-ghost btn-icon" data-copy="@m.Code" aria-label="Copy error code">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    </button>
+    <span class="sr-only" aria-live="polite" data-copy-status></span>
+</div>
+<a class="btn btn-block" href="/account">Go to my account</a>
+@section Scripts {
+    <script src="/js/copy.js" asp-append-version="true"></script>
+}

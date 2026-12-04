@@ -1,0 +1,13 @@
+# Keep build context minimal and free of local secrets (audit A-L21).
+**/bin/
+**/obj/
+**/node_modules/
+**/.angular/
+**/*.local.json
+**/*.local.txt
+**/appsettings.Development.json
+**/TestResults/
+.git/
+.vs/
+tests/
+docs/

@@ -1,0 +1,7 @@
+@page "/logged-out"
+@inject AbsoluteSinere.Branding.BrandingService BrandingService
+@{ ViewData["Title"] = "Signed out"; var productName = (await BrandingService.GetAsync(HttpContext.RequestAborted)).Settings.ProductName; }
+<h1>You're signed out</h1>
+<div class="alert alert-success" role="status"><div>Your @productName session on this browser has ended.</div></div>
+<p class="muted small">For shared devices, also close the browser. Applications you used may need to be signed out separately.</p>
+<a class="btn btn-block" href="/login">Sign in again</a>

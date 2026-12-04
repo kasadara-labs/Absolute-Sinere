@@ -1,0 +1,63 @@
+@page "/login"
+@model LoginModel
+@{ ViewData["Title"] = "Sign in"; }
+
+<h1>Sign in</h1>
+@if (Model.ApplicationName is not null)
+{
+    <div class="app-context"><span>Continue to <strong>@Model.ApplicationName</strong></span></div>
+}
+else
+{
+    <p class="muted">Use your organisation account to continue.</p>
+}
+
+@if (Model.Notice is not null)
+{
+    <div class="alert alert-success" role="status"><div><strong>@Model.Notice.Title (@Model.Notice.Code)</strong>@Model.Notice.Message</div></div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert"><div><strong>Sign-in failed (error @Model.ErrorCode)</strong>@Model.ErrorMessage</div></div>
+}
+
+@if (Model.Providers.Count > 0)
+{
+    <div class="provider-list" aria-label="Sign-in options">
+        @foreach (var p in Model.Providers)
+        {
+            <a class="btn btn-primary btn-lg btn-block" href="@Model.ExternalUrl(p.Id)">Sign in with @p.DisplayName</a>
+        }
+    </div>
+}
+
+@if (Model.QrAvailable)
+{
+    <div class="or">or</div>
+    <a class="btn btn-lg btn-block" href="/login/qr?tx=@Uri.EscapeDataString(Model.Tx!)">Sign in with a QR code</a>
+}
+
+@if (Model.LocalLoginEnabled)
+{
+    @if (Model.Providers.Count > 0 || Model.QrAvailable)
+    {
+        <div class="or">or sign in with a password</div>
+    }
+    <form method="post" novalidate>
+        <input type="hidden" asp-for="Tx">
+        <input type="hidden" asp-for="ReturnUrl">
+        <div class="field">
+            <label asp-for="Username">Username</label>
+            <input class="input" asp-for="Username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="field">
+            <label asp-for="Password">Password</label>
+            <input class="input" asp-for="Password" autocomplete="current-password" required>
+        </div>
+        <button class="btn @(Model.Providers.Count > 0 ? "" : "btn-primary") btn-block btn-lg" type="submit">Sign in</button>
+    </form>
+}
+else if (Model.Providers.Count == 0)
+{
+    <div class="alert alert-warning" role="status"><div><strong>No sign-in method is available (error @Messages.NoSignInMethod)</strong>Contact your administrator.</div></div>
+}

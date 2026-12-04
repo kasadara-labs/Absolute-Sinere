@@ -1,0 +1,209 @@
+<app-page-header [title]="provider.value()?.displayName ?? (id() ? 'External identity provider' : 'New external identity provider')" backLink="/federation" backLabel="External identity providers"
+  [description]="id() ? undefined : 'Let users sign in with Microsoft Entra ID, Okta or another OpenID Connect identity provider.'">
+  @if (provider.value(); as p) {
+    <span meta class="btn-row mt-2"><app-status [value]="p.status" /><span class="badge">{{ kindInfo().label }}</span>
+      <span class="badge">New users: {{ userTypeLabels[p.provisionUserType ?? 'AppUser'] }}</span></span>
+  }
+  @if (provider.value(); as p) {
+    @if (session.canWrite()) {
+      <button type="button" class="btn" (click)="test(p)" [disabled]="testing()"><app-icon name="refresh" />{{ testing() ? 'Testing...' : 'Test connection' }}</button>
+      <button type="button" class="btn" (click)="toggleStatus(p)"><app-icon name="power" />{{ p.status === 'Active' ? 'Disable' : 'Enable' }}</button>
+      <button type="button" class="btn btn-danger" (click)="remove(p)"><app-icon name="trash" />Delete</button>
+    }
+  }
+</app-page-header>
+
+<app-async [state]="provider.state()" [error]="provider.error()" [hasValue]="!id() || !!provider.value()" what="provider" (retry)="provider.load()">
+  @if (created() && provider.value() && !testResult()) {
+    @if (provider.value(); as p) {
+      <div class="alert alert-info" role="status"><app-icon name="info" />
+        <div><strong>Provider created - finish the setup</strong>
+          1. Register the callback URL below as the redirect URI at {{ kindInfo().label }}. 2. Test the connection to confirm the authority, metadata and keys.
+          @if (session.canWrite()) {
+            <div class="btn-row mt-2"><button type="button" class="btn btn-primary btn-sm" (click)="test(p)" [disabled]="testing()">{{ testing() ? 'Testing...' : 'Test connection now' }}</button></div>
+          }
+        </div></div>
+    }
+  }
+  @if (testResult(); as r) {
+    <div class="alert" [class.alert-success]="r.ok" [class.alert-error]="!r.ok" role="status">
+      <app-icon [name]="r.ok ? 'check' : 'alert'" />
+      <div>
+        @if (r.ok) {
+          <strong><span class="msg-code">S6001</span> Connection succeeded</strong>
+          <dl class="kv mb-0">
+            <dt>Issuer</dt><dd class="mono small">{{ r.issuer }}</dd>
+            <dt>Authorization endpoint</dt><dd class="mono small">{{ r.authorizationEndpoint }}</dd>
+            <dt>Signing keys</dt><dd>{{ r.signingKeys }}</dd>
+          </dl>
+        } @else {
+          <strong>Connection failed</strong>{{ testError(r.error) }}
+        }
+      </div>
+    </div>
+  }
+
+  <div class="layout-aside">
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate aria-label="Provider settings">
+      <app-form-errors [problem]="formErrors()" />
+      @if (!id()) {
+        <app-stepper label="Add external identity provider steps" [steps]="steps" [(current)]="step" [validate]="validateStep"
+          finishLabel="Create provider" busyLabel="Creating..." [busy]="saving()" (finished)="save()" (cancelled)="cancel()">
+          @switch (steps[step()].id) {
+            @case ('type') { <ng-container [ngTemplateOutlet]="secType" /> }
+            @case ('connection') { <ng-container [ngTemplateOutlet]="secConnection" /> }
+            @case ('claims') { <ng-container [ngTemplateOutlet]="secClaims" /> }
+            @case ('review') { <ng-container [ngTemplateOutlet]="secReview" /> }
+          }
+        </app-stepper>
+      } @else {
+        <section class="card">
+          <app-tabs label="Provider settings" prefix="fed" [tabs]="tabs" [selected]="tab()" (selectedChange)="tab.set($event)" />
+          <div role="tabpanel" [id]="'fed-panel-' + tab()" [attr.aria-labelledby]="'fed-tab-' + tab()">
+            @switch (tab()) {
+              @case ('connection') { <ng-container [ngTemplateOutlet]="secType" /><ng-container [ngTemplateOutlet]="secConnection" /> }
+              @case ('claims') { <ng-container [ngTemplateOutlet]="secClaims" /> }
+              @case ('mappings') { <ng-container [ngTemplateOutlet]="secMappings" /> }
+            }
+            @if (session.canWrite() && tab() !== 'mappings') {
+              <div class="btn-row form-actions">
+                <button type="submit" class="btn btn-primary" [disabled]="saving()">{{ saving() ? 'Saving...' : 'Save changes' }}</button>
+                <a class="btn" routerLink="/federation">Cancel</a>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <ng-template #secType>
+        <fieldset class="plain-fieldset">
+          <legend class="label">Provider type</legend>
+          <div class="choice-grid">
+            @for (k of kinds; track k.value) {
+              <label class="choice" [class.selected]="kind() === k.value">
+                <input type="radio" formControlName="kind" [value]="k.value" /> <strong>{{ k.label }}</strong>
+              </label>
+            }
+          </div>
+          <p class="small muted mt-2">{{ kindInfo().help }}</p>
+        </fieldset>
+      </ng-template>
+
+      <ng-template #secConnection>
+        <div class="form-grid mt-4">
+          <app-field label="Display name" [required]="true" hint="Shown on the sign-in button, e.g. 'Contoso employees'.">
+            <input appControl class="input" formControlName="displayName" autocomplete="off" />
+          </app-field>
+          <app-field label="Name" [required]="true" hint="Lowercase identifier used in the callback URL (a-z, 0-9, hyphen). Cannot be changed later.">
+            <input appControl class="input mono" formControlName="name" autocomplete="off" spellcheck="false" [readonly]="!!id()" />
+          </app-field>
+        </div>
+        <app-field label="Authority (issuer URL)" [required]="true" [hint]="kindInfo().authorityHint">
+          <input appControl class="input mono" type="url" formControlName="authority" spellcheck="false" [placeholder]="kindInfo().placeholder" />
+        </app-field>
+        <div class="form-grid">
+          <app-field label="Client ID" [required]="true" hint="Application (client) ID issued by the provider.">
+            <input appControl class="input mono" formControlName="clientId" autocomplete="off" spellcheck="false" />
+          </app-field>
+          <app-field label="Client secret" [required]="secretRequired()"
+            [hint]="!id() ? 'Write-only: it is never displayed again after saving.' : secretRequired() ? 'The authority or client ID changed: re-enter the secret for the new endpoint.' : (provider.value()?.hasClientSecret ? 'A secret is stored. Leave blank to keep it; enter a value to replace it.' : 'No secret stored.')">
+            <input appControl class="input mono" type="password" formControlName="clientSecret" autocomplete="new-password" spellcheck="false"
+              [placeholder]="provider.value()?.hasClientSecret ? '******** (stored)' : ''" />
+          </app-field>
+        </div>
+        <app-field label="Scopes" [required]="true" hint="Space-separated; must include openid.">
+          <input appControl class="input mono" formControlName="scopes" spellcheck="false" />
+        </app-field>
+      </ng-template>
+
+      <ng-template #secClaims>
+        <label class="check"><input type="checkbox" formControlName="allowJitProvisioning" />
+          <span>Create users on first sign-in (just-in-time provisioning)<br /><span class="small muted">If off, only users that already exist and are linked can sign in.</span></span></label>
+        <fieldset class="plain-fieldset">
+          <legend class="label">User type for users created on first sign-in</legend>
+          <div class="choice-grid">
+            <label class="choice" [class.selected]="form.controls.provisionUserType.value === 'AppUser'">
+              <input type="radio" formControlName="provisionUserType" value="AppUser" />
+              <span><strong>App users</strong><br /><span class="small muted">Sign in to applications only. Recommended for customer, partner and most workforce providers.</span></span>
+            </label>
+            <label class="choice" [class.selected]="form.controls.provisionUserType.value === 'IdpUser'">
+              <input type="radio" formControlName="provisionUserType" value="IdpUser" />
+              <span><strong>IdP users</strong><br /><span class="small muted">Operate the identity platform. Use only for an administrators' provider; they still need a platform role.</span></span>
+            </label>
+          </div>
+        </fieldset>
+        <label class="check mt-4"><input type="checkbox" formControlName="trustEmailWithoutVerification" />
+          <span>Trust email addresses without <code>email_verified</code><br /><span class="small muted">Only enable for providers that guarantee mailbox ownership (e.g. a single managed tenant). Otherwise unverified addresses are not released to applications.</span></span></label>
+        <div class="form-grid">
+          <app-field label="Email claim" [required]="true"><input appControl class="input mono" formControlName="emailClaim" spellcheck="false" /></app-field>
+          <app-field label="Name claim" [required]="true"><input appControl class="input mono" formControlName="nameClaim" spellcheck="false" /></app-field>
+          <app-field label="Groups claim" [optional]="true" hint="Used by group to role mappings."><input appControl class="input mono" formControlName="groupsClaim" spellcheck="false" /></app-field>
+        </div>
+      </ng-template>
+
+      <ng-template #secReview>
+        @let v = form.getRawValue();
+        <p class="muted">Check the settings, then create the provider. You can test the connection right after it is created.</p>
+        <div class="review">
+          <section class="review-section" aria-labelledby="frv-type">
+            <div class="review-head"><h3 id="frv-type">Provider type</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(0)">Edit<span class="sr-only"> provider type</span></button></div>
+            <dl class="kv"><dt>Type</dt><dd>{{ kindInfo().label }}</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="frv-conn">
+            <div class="review-head"><h3 id="frv-conn">Connection</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(1)">Edit<span class="sr-only"> connection</span></button></div>
+            <dl class="kv"><dt>Display name</dt><dd>{{ v.displayName }}</dd><dt>Name</dt><dd class="mono">{{ v.name }}</dd>
+              <dt>Authority</dt><dd class="mono small">{{ v.authority }}</dd><dt>Client ID</dt><dd class="mono">{{ v.clientId }}</dd>
+              <dt>Client secret</dt><dd>{{ v.clientSecret ? 'Entered (write-only)' : 'Missing' }}</dd><dt>Scopes</dt><dd class="mono">{{ v.scopes }}</dd></dl>
+          </section>
+          <section class="review-section" aria-labelledby="frv-claims">
+            <div class="review-head"><h3 id="frv-claims">Claims and provisioning</h3><button type="button" class="btn btn-sm btn-ghost" (click)="editStep(2)">Edit<span class="sr-only"> claims and provisioning</span></button></div>
+            <dl class="kv"><dt>Create users on first sign-in</dt><dd>{{ v.allowJitProvisioning ? 'Yes' : 'No' }}</dd>
+              <dt>New users are</dt><dd>{{ userTypeLabels[v.provisionUserType] }}s</dd>
+              <dt>Trust unverified email</dt><dd>{{ v.trustEmailWithoutVerification ? 'Yes' : 'No' }}</dd>
+              <dt>Claims</dt><dd class="mono small">email={{ v.emailClaim }}, name={{ v.nameClaim }}, groups={{ v.groupsClaim || '-' }}</dd></dl>
+          </section>
+        </div>
+      </ng-template>
+    </form>
+
+    <aside class="card" aria-labelledby="setup-h">
+      <h2 id="setup-h">Setup</h2>
+      <p class="label">Callback (redirect) URL</p>
+      @if (provider.value(); as p) {
+        <app-copy-field [value]="p.callbackUrl" label="callback URL" />
+      } @else {
+        <p class="small muted">Shown after the provider is created - it depends on the provider name.</p>
+      }
+      <p class="small mt-4">{{ kindInfo().help }}</p>
+    </aside>
+  </div>
+
+  <ng-template #secMappings>
+    @if (provider.value(); as p) {
+      <p class="small muted">Users whose <code>{{ p.groupsClaim || 'groups' }}</code> claim contains the value receive the role at sign-in.</p>
+      @if (session.canWrite()) {
+        <div class="mapping-form" role="group" aria-label="Add mapping">
+          <div class="field">
+            <label for="map-claim">Group ID or claim value</label>
+            <input id="map-claim" class="input mono" [value]="mapClaim()" (input)="onMapClaim($event)" (keydown.enter)="$event.preventDefault(); addMapping(p)" spellcheck="false"
+              placeholder="e.g. 3f2a...-group-object-id" [attr.aria-invalid]="mapError() && !mapClaim() ? 'true' : null" />
+          </div>
+          <app-role-picker [resetToken]="mapReset()" (roleChange)="mapRole.set($event)" />
+          @if (mapError(); as e) { <p class="error-text" role="alert"><app-icon name="alert" [size]="14" /> {{ e }}</p> }
+          <button type="button" class="btn" [disabled]="mapBusy()" (click)="addMapping(p)"><app-icon name="plus" />Add mapping</button>
+        </div>
+      }
+      <app-data-table caption="Group to role mappings" [columns]="mappingCols" [state]="mappings.state()" [error]="mappings.error()" (retry)="mappings.load()"
+        emptyTitle="No mappings" emptyText="Map provider groups to application roles to grant access automatically.">
+        <ng-template [appRows]="mappings.value() ?? []" let-m>
+          <td><app-copy-field [value]="m.claimValue" label="claim value" /></td>
+          <td>{{ m.roleName }}</td>
+          <td>{{ m.applicationName }}</td>
+          <td class="row-actions">@if (session.canWrite()) {
+            <button type="button" class="btn btn-sm btn-ghost" (click)="removeMapping(p, m)"><app-icon name="trash" [size]="16" /><span class="sr-only">Remove mapping {{ m.claimValue }}</span></button>
+          }</td>
+        </ng-template>
+      </app-data-table>
+    }
+  </ng-template>
+</app-async>

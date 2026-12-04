@@ -1,0 +1,25 @@
+@page "/account"
+@inject SessionService Sessions
+@inject RbacService Rbac
+@{
+    ViewData["Title"] = "Your account";
+    var s = SessionService.FromPrincipal(User)!;
+    var isAdmin = await Rbac.HasAnyRoleAsync(s.UserId, Platform.ApplicationId, HttpContext.RequestAborted, Platform.AdminRole, Platform.AuditorRole);
+}
+<h1>You're signed in</h1>
+<dl class="kv">
+    <dt>Name</dt><dd>@s.Name</dd>
+    <dt>Signed in</dt><dd class="num">@s.AuthTime.ToString("u")</dd>
+    <dt>Method</dt><dd>@(s.Amr.Contains("fed") ? "Organisation sign-in" : s.Amr.Contains("qr") ? "QR code approval" : "Password")</dd>
+</dl>
+<div class="btn-row">
+    @if (isAdmin)
+    {
+        <a class="btn btn-primary" href="/admin/">Open admin portal</a>
+    }
+    @if (s.Amr.Contains("pwd"))
+    {
+        <a class="btn" href="/password/change">Change password</a>
+    }
+    <a class="btn" href="/logout">Sign out</a>
+</div>

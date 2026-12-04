@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.local.json
+*.local.txt
+TestResults/
+node_modules/
+src/AbsoluteSinere.Server/wwwroot/admin/
+.angular/

@@ -1,0 +1,45 @@
+@page "/password/change"
+@model AbsoluteSinere.Pages.Password.ChangePasswordModel
+@{ ViewData["Title"] = "Change password"; }
+
+@if (Model.Done)
+{
+    <h1>Password changed</h1>
+    <div class="alert alert-success" role="status"><div><strong>Password changed (@Messages.PasswordChanged)</strong>@Messages.Get(Messages.PasswordChanged).Message</div></div>
+    <div class="btn-row"><a class="btn btn-primary" href="/account">Back to your account</a></div>
+}
+else
+{
+    <h1>@(Model.Required ? "Choose a new password" : "Change password")</h1>
+    @if (Model.Required)
+    {
+        <div class="alert alert-warning" role="status"><div><strong>New password required (@Messages.PasswordChangeRequired)</strong>Your administrator gave you a temporary password. Choose your own to continue.</div></div>
+    }
+    @if (Model.ErrorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert"><div><strong>Password not changed (error @Model.ErrorCode)</strong>@Model.ErrorMessage</div></div>
+    }
+    <form method="post" novalidate>
+        @if (!Model.Required)
+        {
+            <div class="field">
+                <label asp-for="CurrentPassword">Current password</label>
+                <input class="input" asp-for="CurrentPassword" type="password" autocomplete="current-password" required>
+            </div>
+        }
+        <div class="field">
+            <label asp-for="NewPassword">New password</label>
+            <input class="input" asp-for="NewPassword" type="password" autocomplete="new-password" minlength="@Model.MinLength" required aria-describedby="pw-hint">
+            <span class="hint" id="pw-hint">At least @Model.MinLength characters. Do not include your name or username. Other sessions will be signed out.</span>
+        </div>
+        <div class="field">
+            <label asp-for="ConfirmPassword">Confirm new password</label>
+            <input class="input" asp-for="ConfirmPassword" type="password" autocomplete="new-password" required>
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit">@(Model.Required ? "Set password and continue" : "Change password")</button>
+    </form>
+    @if (!Model.Required)
+    {
+        <p class="mt-4"><a href="/account">Cancel</a></p>
+    }
+}

@@ -1,0 +1,53 @@
+@page "/login/qr/approve"
+@model QrApproveModel
+@{ ViewData["Title"] = "Approve sign-in"; }
+
+@switch (Model.Outcome)
+{
+    case "approved":
+        <h1>Sign-in approved</h1>
+        <div class="alert alert-success" role="status"><div><strong>Approved (@Messages.QrApproved)</strong>Return to the other screen. It will continue automatically. You can close this page.</div></div>
+        break;
+    case "denied":
+        <h1>Sign-in denied</h1>
+        <div class="alert alert-info" role="status"><div><strong>Denied (@Messages.QrDenied)</strong>Nobody was signed in. If you did not start this request, no further action is needed.</div></div>
+        break;
+    case "mismatch":
+        <h1>Request blocked</h1>
+        <div class="alert alert-error" role="alert"><div><strong>Error @Messages.QrNumberMismatch: the number did not match</strong>For your safety the request was denied. If you did not start it, someone may be trying to access your account. Tell your administrator and quote the error code.</div></div>
+        break;
+    case "expired":
+        <h1>Request expired</h1>
+        <div class="alert alert-error" role="alert"><div><strong>Error @Messages.QrExpired</strong>This QR code is no longer valid. Start again on the other screen.</div></div>
+        break;
+    default:
+        var v = Model.View!;
+        <h1>Sign in on another device?</h1>
+        <div class="alert alert-warning" role="note"><div><strong>Only approve if you are signing in right now on a screen in front of you.</strong>Never approve a request from a QR code someone sent you.</div></div>
+        <dl class="kv">
+            <dt>Application</dt><dd><strong>@(v.Challenge.ApplicationName ?? "Unknown application")</strong></dd>
+            <dt>Device</dt><dd>@v.DeviceDescription</dd>
+            <dt>Requested</dt><dd class="num">@v.Challenge.CreatedAt.ToString("u")</dd>
+        </dl>
+        @if (v.DifferentNetwork)
+        {
+            <p class="small muted">The requesting device is on a different network from this phone. That is normal on mobile data, but be careful if you don't recognise the request.</p>
+        }
+        <form method="post">
+            <input type="hidden" name="ref" value="@Model.Reference">
+            <fieldset class="field">
+                <legend class="label">Select the number shown on the other screen</legend>
+                <div class="btn-row">
+                    @foreach (var choice in v.CodeChoices)
+                    {
+                        <label class="check"><input type="radio" name="code" value="@choice" required> <span class="code-display">@choice</span></label>
+                    }
+                </div>
+            </fieldset>
+            <div class="btn-row">
+                <button class="btn btn-primary btn-lg" type="submit" name="decision" value="approve">Approve</button>
+                <button class="btn btn-lg" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+            </div>
+        </form>
+        break;
+}

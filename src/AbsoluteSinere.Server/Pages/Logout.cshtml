@@ -1,0 +1,32 @@
+@page "/logout"
+@using AbsoluteSinere.Protocols.Oidc
+@inject EndSessionService EndSession
+@inject SessionService Sessions
+@inject AbsoluteSinere.Branding.BrandingService BrandingService
+@functions {
+    public async Task<IActionResult> OnPostAsync(string? client_id, string? post_logout_redirect_uri, string? state)
+    {
+        var request = await EndSession.ValidateAsync(null, client_id, post_logout_redirect_uri, state, HttpContext.RequestAborted);
+        var current = await Sessions.GetCurrentAsync(HttpContext);
+        if (current is not null) await EndSession.SignOutAsync(HttpContext, current, request.Client?.ClientId);
+        return Redirect(EndSessionService.FinalRedirect(request));
+    }
+}
+@{
+    ViewData["Title"] = "Sign out";
+    var current = await Sessions.GetCurrentAsync(HttpContext);
+    if (current is null) { HttpContext.Response.Redirect("/logged-out"); return; }
+    var req = await EndSession.ValidateAsync(null, HttpContext.Request.Query["client_id"], HttpContext.Request.Query["post_logout_redirect_uri"], HttpContext.Request.Query["state"], HttpContext.RequestAborted);
+}
+<h1>Sign out?</h1>
+<p>You are signed in as <strong>@current.Name</strong>.@if (req.Client is not null) { <text> <strong>@req.Client.DisplayName</strong> asked to sign you out.</text> }</p>
+<p class="muted small">Signing out ends your @((await BrandingService.GetAsync(HttpContext.RequestAborted)).Settings.ProductName) session on this browser. Applications you already opened may keep their own sessions until they expire.</p>
+<form method="post">
+    <input type="hidden" name="client_id" value="@req.Client?.ClientId">
+    <input type="hidden" name="post_logout_redirect_uri" value="@req.PostLogoutRedirectUri">
+    <input type="hidden" name="state" value="@req.State">
+    <div class="btn-row">
+        <button class="btn btn-primary" type="submit">Sign out</button>
+        <a class="btn" href="/account">Stay signed in</a>
+    </div>
+</form>
