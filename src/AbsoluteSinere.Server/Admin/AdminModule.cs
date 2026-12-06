@@ -78,6 +78,7 @@ public static partial class AdminModule
             roles,
             canWrite = roles.Contains(Platform.AdminRole),
             issuer = o.Value.Issuer,
+            emailEnabled = ctx.RequestServices.GetRequiredService<EmailOutbox>().Enabled,
         });
     }
 

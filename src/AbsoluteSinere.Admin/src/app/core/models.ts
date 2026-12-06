@@ -24,7 +24,7 @@ export interface EncryptionKeyInfo { kty: 'RSA'; kid?: string; keySize: number; 
 export const APPLICATION_KINDS: readonly ApplicationKind[] = ['Oidc', 'Saml', 'Api', 'Service', 'Platform'];
 export const APPLICATION_KIND_LABELS: Readonly<Record<ApplicationKind, string>> = { Oidc: 'OIDC app', Saml: 'SAML app', Api: 'API', Service: 'Service', Platform: 'Platform' };
 
-export interface Me { userId: string; name: string; roles: string[]; canWrite: boolean; issuer: string; }
+export interface Me { userId: string; name: string; roles: string[]; canWrite: boolean; issuer: string; emailEnabled?: boolean; }
 
 export interface Dashboard {
   applications: number; clients: number; samlServiceProviders: number; users: number; activeSessions: number; apiKeys: number;
@@ -139,8 +139,10 @@ export interface UserCreate {
   mode: UserCreateMode; password?: string; roleIds: string[];
 }
 export interface UserProfileUpdate { username: string; email?: string; displayName?: string; givenName?: string; familyName?: string; }
-export interface UserCreated { user: { id: string; username: string }; inviteUrl?: string; inviteExpiresAt?: string; }
-export interface LinkIssued { url: string; expiresAt: string; code: string; }
+export interface UserCreated { user: { id: string; username: string }; inviteUrl?: string; inviteExpiresAt?: string; inviteEmailed?: boolean; }
+/** Either the link itself (delivery 'link', or no email possible) or `emailed` (the link is never shown). */
+export interface LinkIssued { url?: string; emailed?: boolean; expiresAt: string; code: string; }
+export type LinkDelivery = 'email' | 'link';
 
 export type PermissionEffect = 'Allow' | 'Deny';
 export interface AccessPermission {
@@ -149,7 +151,7 @@ export interface AccessPermission {
 export interface UserAccess { roles: { id: string; name: string; status: Status; source: string }[]; permissions: AccessPermission[]; }
 export interface PermissionOverrideChange { permissionId: string; effect: PermissionEffect | null; reason?: string; }
 
-export interface ImportRow { row: number; username?: string; status: 'valid' | 'created' | 'skipped' | 'error'; message?: string; inviteUrl?: string; }
+export interface ImportRow { row: number; username?: string; status: 'valid' | 'created' | 'skipped' | 'error'; message?: string; inviteUrl?: string; emailed?: boolean; }
 export interface ImportResult { dryRun: boolean; total: number; created: number; valid: number; skipped: number; errors: number; rows: ImportRow[]; code?: string; }
 
 export interface RoleInfo {

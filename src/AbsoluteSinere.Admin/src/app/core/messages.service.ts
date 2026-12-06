@@ -6,7 +6,7 @@ import { MessageInfo, MessageSeverity } from './models';
 /** Success codes the UI chooses per operation (contract v1.1 section 1). */
 export type SuccessCode =
   | 'S5001' | 'S5002' | 'S5003' | 'S5004' | 'S5005' | 'S5006' | 'S5007' | 'S5008' | 'S5009' | 'S5010' | 'S5011' | 'S5012' | 'S5013' | 'S5014'
-  | 'S5015' | 'S5016' | 'S5017' | 'S5018' | 'S6001';
+  | 'S5015' | 'S5016' | 'S5017' | 'S5018' | 'S5019' | 'S6001';
 export type WarningCode = 'W5001' | 'W5002' | 'W5003' | 'W5004';
 
 /** Built-in titles so codes read well before (or without) the dictionary download. Server dictionary wins. */
@@ -16,7 +16,7 @@ const FALLBACK_TITLES: Readonly<Record<string, string>> = {
   E9001: 'Unexpected error', E9002: 'Too many requests',
   S5001: 'Saved', S5002: 'Created', S5003: 'Deleted', S5004: 'Enabled', S5005: 'Disabled', S5006: 'Secret created', S5007: 'Revoked',
   S5008: 'Key activated', S5009: 'Key retired', S5010: 'Copied', S5011: 'Rotated', S5012: 'Bulk created', S5013: 'Invite link created',
-  S5014: 'Reset link created', S5015: 'Account locked', S5016: 'Account unlocked', S5017: 'Import finished', S5018: 'Permissions saved',
+  S5014: 'Reset link created', S5015: 'Account locked', S5016: 'Account unlocked', S5017: 'Import finished', S5018: 'Permissions saved', S5019: 'Link emailed',
   S6001: 'Connection test passed',
   W5001: 'Read-only access', W5002: 'Unsaved changes', W5003: 'Shown only once', W5004: 'Link is a secret',
 };

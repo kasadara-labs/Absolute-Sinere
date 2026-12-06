@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { ApiService } from '../../core/api.service';
 import { errorLine, toApiError } from '../../core/api-error';
 import { Loader } from '../../core/loader';
-import { ExternalIdentity, LinkIssued, RoleAssignment, RoleInfo, USER_TYPE_LABELS, UserDetail, UserType } from '../../core/models';
+import { ExternalIdentity, LinkDelivery, LinkIssued, RoleAssignment, RoleInfo, USER_TYPE_LABELS, UserDetail, UserType } from '../../core/models';
 import { SessionService } from '../../core/session.service';
 import { ConfirmService, ToastService } from '../../core/ui.services';
+import type { SuccessCode } from '../../core/messages.service';
 import { Column, SHARED } from '../../shared';
 import { RolePicker } from '../../shared/pickers';
 import { UserPermissions } from './user-permissions';
@@ -61,8 +62,14 @@ import { UserPermissions } from './user-permissions';
             </dl>
             @if (session.canWrite()) {
               <div class="btn-row">
-                @if (u.isLocal && !u.hasPassword) { <button type="button" class="btn btn-sm" (click)="invite(u)"><app-icon name="message" />{{ u.pendingInviteExpiresAt ? 'New invite link' : 'Send invite' }}</button> }
-                @if (u.isLocal && u.hasPassword) { <button type="button" class="btn btn-sm" (click)="resetLink(u)"><app-icon name="key" />Reset link</button> }
+                @if (u.isLocal && !u.hasPassword) {
+                  @if (canEmail(u)) { <button type="button" class="btn btn-sm" (click)="invite(u, 'email')"><app-icon name="message" />Email invite</button> }
+                  <button type="button" class="btn btn-sm" (click)="invite(u, 'link')"><app-icon name="message" />{{ u.pendingInviteExpiresAt ? 'New invite link' : 'Invite link' }}</button>
+                }
+                @if (u.isLocal && u.hasPassword) {
+                  @if (canEmail(u)) { <button type="button" class="btn btn-sm" (click)="resetLink(u, 'email')"><app-icon name="message" />Email reset link</button> }
+                  <button type="button" class="btn btn-sm" (click)="resetLink(u, 'link')"><app-icon name="key" />Reset link</button>
+                }
                 @if (u.isLocal) { <button type="button" class="btn btn-sm" (click)="tempOpen.set(true)">Set temporary password</button> }
                 @if (u.lockedAt || u.lockoutEnd) { <button type="button" class="btn btn-sm" (click)="unlock(u)"><app-icon name="lock" />Unlock</button> }
                 @else { <button type="button" class="btn btn-sm btn-danger" (click)="lockOpen.set(true)"><app-icon name="lock" />Lock account</button> }
@@ -153,7 +160,7 @@ import { UserPermissions } from './user-permissions';
             <div class="drawer-body">
               <div class="alert alert-warning" role="alert"><app-icon name="alert" /><div><strong>Link is a secret (W5004)</strong>
                 Anyone with this link can set the password. Send it over a trusted channel. It works once and expires {{ l.expiresAt | dateTime }}. It is not shown again.</div></div>
-              <app-copy-field [value]="l.url" label="link" />
+              <app-copy-field [value]="l.url ?? ''" label="link" />
               <div class="btn-row mt-3"><button type="button" class="btn btn-primary" (click)="link.set(null)">Done</button></div>
             </div>
           }
@@ -184,6 +191,10 @@ export class UserDetailPage {
   protected readonly profileOpen = signal(false);
   protected readonly profileError = signal<string | null>(null);
   protected readonly link = signal<(LinkIssued & { title: string }) | null>(null);
+  private readonly permissions = viewChild(UserPermissions);
+
+  /** A one-time link on screen, or unsaved permission exceptions, would be lost by leaving. */
+  hasUnsavedChanges(): boolean { return !!this.link() || (this.permissions()?.hasUnsavedChanges() ?? false); }
 
   protected readonly extCols: Column<ExternalIdentity & { id: string }>[] = [
     { id: 'p', label: 'Provider' }, { id: 'i', label: 'Issuer' }, { id: 's', label: 'Subject' }, { id: 'e', label: 'Email' }, { id: 'l', label: 'Linked' }, { id: 'last', label: 'Last sign-in' },
@@ -263,20 +274,38 @@ export class UserDetailPage {
     });
   }
 
-  protected invite(u: UserDetail): void {
-    this.api.users.invite(u.id).subscribe({
-      next: l => { this.link.set({ ...l, title: 'Invite link' }); this.toast.success('S5013', 'Invite link created.'); this.user.load(); },
+  /** Email delivery is offered when the server has email configured and the user has an address. */
+  protected canEmail(u: UserDetail): boolean { return this.session.emailEnabled() && !!u.email; }
+
+  protected async invite(u: UserDetail, delivery: LinkDelivery): Promise<void> {
+    const email = delivery === 'email';
+    if ((u.pendingInviteExpiresAt || email) && !(await this.confirm.confirm({
+      title: email ? `Email an invite to ${u.email}?` : 'Create a new invite link?',
+      message: (email ? 'The user gets a one-time link to choose a password. You will not see the link. ' : '')
+        + (u.pendingInviteExpiresAt ? `The invite link ${this.displayName()} may already have stops working.` : ''),
+      confirmLabel: email ? 'Email invite' : 'Create new link',
+    }))) return;
+    this.api.users.invite(u.id, delivery).subscribe({
+      next: l => { this.showIssued(l, 'Invite link', 'S5013', 'Invite link created.'); this.user.load(); },
       error: (e: unknown) => this.toast.error(e),
     });
   }
 
-  protected async resetLink(u: UserDetail): Promise<void> {
+  private showIssued(l: LinkIssued, title: string, code: SuccessCode, text: string): void {
+    if (l.emailed) { this.toast.success('S5019', 'Link emailed to the user. It is not shown to administrators.'); return; }
+    this.link.set({ ...l, title });
+    this.toast.success(code, text);
+  }
+
+  protected async resetLink(u: UserDetail, delivery: LinkDelivery): Promise<void> {
+    const email = delivery === 'email';
     if (!(await this.confirm.confirm({
-      title: 'Create a password reset link?', message: `${this.displayName()} keeps the current password until the link is used. Using it signs the user out everywhere. Any earlier reset link stops working.`,
-      confirmLabel: 'Create reset link',
+      title: email ? `Email a password reset link to ${u.email}?` : 'Create a password reset link?',
+      message: `${this.displayName()} keeps the current password until the link is used. Using it signs the user out everywhere. Any earlier reset link stops working.`,
+      confirmLabel: email ? 'Email reset link' : 'Create reset link',
     }))) return;
-    this.api.users.resetLink(u.id).subscribe({
-      next: l => { this.link.set({ ...l, title: 'Password reset link' }); this.toast.success('S5014', 'Reset link created.'); },
+    this.api.users.resetLink(u.id, delivery).subscribe({
+      next: l => this.showIssued(l, 'Password reset link', 'S5014', 'Reset link created.'),
       error: (e: unknown) => this.toast.error(e),
     });
   }
@@ -298,7 +327,12 @@ export class UserDetailPage {
     });
   }
 
-  protected unlock(u: UserDetail): void {
+  protected async unlock(u: UserDetail): Promise<void> {
+    if (!(await this.confirm.confirm({
+      title: `Unlock ${this.displayName()}?`,
+      message: `The account can sign in again.${u.lockReason ? ' It was locked for this reason: ' + u.lockReason : ''} Make sure the reason no longer applies.`,
+      confirmLabel: 'Unlock',
+    }))) return;
     this.api.users.unlock(u.id).subscribe({
       next: () => { this.toast.success('S5016', 'Account unlocked.'); this.user.load(); },
       error: (e: unknown) => this.toast.error(e),

@@ -13,14 +13,30 @@ namespace AbsoluteSinere.Admin;
 public static partial class AdminUsers
 {
     public sealed record UserCreate(string? Username, string? Email, string? DisplayName, string? GivenName, string? FamilyName, UserType UserType,
-        string? Mode, string? Password, Guid[]? RoleIds);
+        string? Mode, string? Password, Guid[]? RoleIds, string? Delivery = null);
     public sealed record UserUpdate(string? Username, string? Email, string? DisplayName, string? GivenName, string? FamilyName);
-    public sealed record PasswordReset(string? Mode, string? Password);
+    public sealed record PasswordReset(string? Mode, string? Password, string? Delivery = null);
+    public sealed record InviteRequest(string? Delivery);
     public sealed record LockRequest(string? Reason);
     public sealed record OverrideItem(Guid PermissionId, PermissionEffect? Effect, string? Reason);
     public sealed record OverridesUpdate(Guid ApplicationId, OverrideItem[]? Overrides);
-    public sealed record ImportRequest(string? Csv, bool DryRun, bool SendInvites);
-    public sealed record ImportRow(int Row, string? Username, string Status, string? Message, string? InviteUrl = null);
+    public sealed record ImportRequest(string? Csv, bool DryRun, bool SendInvites, string? Delivery = null);
+    public sealed record ImportRow(int Row, string? Username, string Status, string? Message, string? InviteUrl = null, bool Emailed = false);
+
+    /// <summary>Email is the default when configured; "link" hands the link to the administrator instead.</summary>
+    private static bool WantsEmail(string? delivery, UserAccountService accounts) => accounts.EmailEnabled && delivery is not "link";
+
+    private static IResult LinkResult(IssuedLink link, bool emailed, string code) => emailed
+        ? Results.Json(new { emailed = true, expiresAt = link.ExpiresAt, code = Messages.LinkEmailed })
+        : Results.Json(new { url = link.Url, expiresAt = link.ExpiresAt, code });
+
+    private const string PlatformCredentialRule = "Administrators and auditors reset their own password (Forgot password or Change password), or use the bootstrap-admin command. Another administrator cannot set it, so every action stays attributable.";
+
+    /// <summary>True when the target holds a platform role and is not the caller (one admin must not be able to take over another admin's account).</summary>
+    private static async Task<bool> IsOtherPlatformMemberAsync(HttpContext ctx, SinereDbContext db, Guid id, CancellationToken ct) =>
+        id != SessionService.FromPrincipal(ctx.User)?.UserId
+        && await db.PrincipalRoles.AnyAsync(r => r.PrincipalId == id && r.PrincipalType == PrincipalType.User
+            && (r.RoleId == Platform.AdminRoleId || r.RoleId == Platform.AuditorRoleId), ct);
 
     private static readonly string[] ImportColumns = ["username", "email", "displayName", "givenName", "familyName", "userType", "roles"];
 
@@ -34,20 +50,22 @@ public static partial class AdminUsers
     {
         api.MapPost("/users", CreateAsync);
         api.MapPut("/users/{id:guid}", UpdateAsync);
-        api.MapPost("/users/{id:guid}/invite", async (HttpContext ctx, Guid id, SinereDbContext db, UserAccountService accounts, CancellationToken ct) =>
+        api.MapPost("/users/{id:guid}/invite", async (HttpContext ctx, Guid id, InviteRequest? body, SinereDbContext db, UserAccountService accounts, CancellationToken ct) =>
         {
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct);
             if (user is null) return Problem(Messages.NotFound, 404);
             if (!user.IsLocal) return Problem(Messages.NotLocalUser, 400);
-            var link = await accounts.IssueLinkAsync(id, UserTokenPurpose.Invite, Actor(ctx), ct);
-            Audit(ctx, "invite", "user", id, new { expiresAt = link.ExpiresAt });
-            return Results.Json(new { url = link.Url, expiresAt = link.ExpiresAt, code = Messages.InviteCreated });
+            if (await IsOtherPlatformMemberAsync(ctx, db, id, ct)) return Problem(Messages.ProtectedObject, 400, PlatformCredentialRule);
+            var (link, emailed) = await accounts.IssueLinkAsync(user, UserTokenPurpose.Invite, Actor(ctx), WantsEmail(body?.Delivery, accounts), ct);
+            Audit(ctx, "invite", "user", id, new { expiresAt = link.ExpiresAt, emailed });
+            return LinkResult(link, emailed, Messages.InviteCreated);
         });
         api.MapPost("/users/{id:guid}/password-reset", async (HttpContext ctx, Guid id, PasswordReset body, SinereDbContext db, UserAccountService accounts, CancellationToken ct) =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
             if (user is null) return Problem(Messages.NotFound, 404);
             if (!user.IsLocal) return Problem(Messages.NotLocalUser, 400);
+            if (await IsOtherPlatformMemberAsync(ctx, db, id, ct)) return Problem(Messages.ProtectedObject, 400, PlatformCredentialRule);
             if (body.Mode == "temporary")
             {
                 if (await accounts.SetTemporaryPasswordAsync(user, body.Password ?? "", Actor(ctx), ct) is { } reason) return Invalid("password", reason);
@@ -55,9 +73,9 @@ public static partial class AdminUsers
                 return Results.Json(new { mustChangePassword = true, code = Messages.Saved });
             }
             if (body.Mode is not (null or "link")) return Invalid("mode", "Choose link or temporary.");
-            var link = await accounts.IssueLinkAsync(id, UserTokenPurpose.PasswordReset, Actor(ctx), ct);
-            Audit(ctx, "issue_reset_link", "user", id, new { expiresAt = link.ExpiresAt });
-            return Results.Json(new { url = link.Url, expiresAt = link.ExpiresAt, code = Messages.ResetLinkCreated });
+            var (link, emailed) = await accounts.IssueLinkAsync(user, UserTokenPurpose.PasswordReset, Actor(ctx), WantsEmail(body.Delivery, accounts), ct);
+            Audit(ctx, "issue_reset_link", "user", id, new { expiresAt = link.ExpiresAt, emailed });
+            return LinkResult(link, emailed, Messages.ResetLinkCreated);
         });
         api.MapPost("/users/{id:guid}/lock", async (HttpContext ctx, Guid id, LockRequest body, SinereDbContext db, UserAccountService accounts, CancellationToken ct) =>
         {
@@ -134,15 +152,18 @@ public static partial class AdminUsers
         db.Users.Add(user);
         foreach (var r in roles) db.PrincipalRoles.Add(new PrincipalRole { RoleId = r.Id, PrincipalType = PrincipalType.User, PrincipalId = user.Id, GrantedBy = Actor(ctx) });
         IssuedLink? link = null;
+        var emailed = false;
         if (mode == "invite")
         {
             var (entity, l) = accounts.NewLink(user.Id, UserTokenPurpose.Invite, Actor(ctx));
             db.UserTokens.Add(entity);
             link = l;
+            if (WantsEmail(body.Delivery, accounts)) emailed = accounts.QueueLinkEmail(user, UserTokenPurpose.Invite, l, await accounts.ProductNameAsync(ct));
         }
         await db.SaveChangesAsync(ct);
-        Audit(ctx, "create", "user", user.Id, new { user.Username, userType = user.UserType.ToString(), mode, roles = roles.Select(r => r.Name) });
-        return Results.Json(new { user = await DetailAsync(db, user.Id, ct), inviteUrl = link?.Url, inviteExpiresAt = link?.ExpiresAt }, statusCode: 201);
+        if (emailed) accounts.FlushEmail();
+        Audit(ctx, "create", "user", user.Id, new { user.Username, userType = user.UserType.ToString(), mode, emailed, roles = roles.Select(r => r.Name) });
+        return Results.Json(new { user = await DetailAsync(db, user.Id, ct), inviteUrl = emailed ? null : link?.Url, inviteExpiresAt = link?.ExpiresAt, inviteEmailed = emailed }, statusCode: 201);
     }
 
     private static async Task<IResult> UpdateAsync(HttpContext ctx, Guid id, UserUpdate body, SinereDbContext db, CancellationToken ct)
@@ -315,6 +336,9 @@ public static partial class AdminUsers
         if (!body.DryRun && toCreate.Count > 0)
         {
             var links = new Dictionary<int, IssuedLink>();
+            var emailedRows = new HashSet<int>();
+            var email = body.SendInvites && WantsEmail(body.Delivery, accounts);
+            var product = email ? await accounts.ProductNameAsync(ct) : "";
             foreach (var (row, user, roleIds) in toCreate)
             {
                 db.Users.Add(user);
@@ -323,7 +347,8 @@ public static partial class AdminUsers
                 {
                     var (entity, link) = accounts.NewLink(user.Id, UserTokenPurpose.Invite, Actor(ctx));
                     db.UserTokens.Add(entity);
-                    links[row] = link;
+                    if (email && accounts.QueueLinkEmail(user, UserTokenPurpose.Invite, link, product)) emailedRows.Add(row);
+                    else links[row] = link;
                 }
             }
             try { await db.SaveChangesAsync(ct); }
@@ -332,8 +357,9 @@ public static partial class AdminUsers
                 // A concurrent request created one of the usernames; nothing from this import was saved.
                 return Problem(Messages.Conflict, 409, "A username was created by someone else during the import. Run the import again.");
             }
-            results = results.Select(r => links.TryGetValue(r.Row, out var l) ? r with { InviteUrl = l.Url } : r).ToList();
-            Audit(ctx, "import", "user", null, new { created = toCreate.Count, skipped = results.Count(r => r.Status == "skipped"), errors = results.Count(r => r.Status == "error"), invites = body.SendInvites });
+            if (emailedRows.Count > 0) accounts.FlushEmail();
+            results = results.Select(r => links.TryGetValue(r.Row, out var l) ? r with { InviteUrl = l.Url } : emailedRows.Contains(r.Row) ? r with { Emailed = true } : r).ToList();
+            Audit(ctx, "import", "user", null, new { created = toCreate.Count, skipped = results.Count(r => r.Status == "skipped"), errors = results.Count(r => r.Status == "error"), invites = body.SendInvites, emailed = emailedRows.Count });
         }
         return Results.Json(new
         {

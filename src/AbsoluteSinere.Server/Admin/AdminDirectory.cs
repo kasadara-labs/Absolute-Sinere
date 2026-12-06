@@ -25,6 +25,7 @@ public static class AdminDirectory
         {
             var query = db.Users.AsNoTracking();
             if (type is { } ut) query = query.Where(u => u.UserType == ut);
+            if (q?.Length > 200) return Invalid("q", "Search text is limited to 200 characters.");
             if (!string.IsNullOrWhiteSpace(q)) query = query.Where(u => (u.Username != null && u.Username.Contains(q)) || (u.Email != null && u.Email.Contains(q)) || (u.DisplayName != null && u.DisplayName.Contains(q)));
             if (status is { } s) query = query.Where(u => u.Status == s);
             return Results.Json(await PageAsync(UserSummaries(db, query.OrderBy(u => u.DisplayName ?? u.Username)), page, pageSize, ct));
@@ -128,11 +129,11 @@ public static class AdminDirectory
         // ---- Principal search ----
         api.MapGet("/principals/search", async (SinereDbContext db, string? q, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(q) || q.Length < 2) return Results.Json(Array.Empty<object>());
+            if (string.IsNullOrWhiteSpace(q) || q.Length < 2 || q.Length > 200) return Results.Json(Array.Empty<object>());
             var users = await db.Users.AsNoTracking()
                 .Where(u => (u.Username != null && u.Username.Contains(q)) || (u.Email != null && u.Email.Contains(q)) || (u.DisplayName != null && u.DisplayName.Contains(q)))
                 .OrderBy(u => u.DisplayName).Take(15)
-                .Select(u => new { type = PrincipalType.User, id = u.Id, name = u.DisplayName ?? u.Username ?? u.Email ?? u.Id.ToString(), detail = (u.UserType == UserType.IdpUser ? "IdP user" : "App user") + " | " + (u.Email ?? u.Username) }).ToListAsync(ct);
+                .Select(u => new { type = PrincipalType.User, id = u.Id, name = u.DisplayName ?? u.Username ?? u.Email ?? u.Id.ToString(), detail = (string?)((u.UserType == UserType.IdpUser ? "IdP user" : "App user") + " | " + (u.Email ?? u.Username)) }).ToListAsync(ct);
             var sps = await db.ServicePrincipals.AsNoTracking().Where(s => s.Name.Contains(q)).OrderBy(s => s.Name).Take(5)
                 .Select(s => new { type = PrincipalType.ServicePrincipal, id = s.Id, name = s.Name, detail = s.Owner }).ToListAsync(ct);
             return Results.Json(users.Concat(sps).Take(20));
@@ -304,7 +305,7 @@ public static class AdminDirectory
     {
         var activeAdmins = await (from pr in db.PrincipalRoles
                                   join u in db.Users on pr.PrincipalId equals u.Id
-                                  where pr.RoleId == Platform.AdminRoleId && pr.PrincipalType == PrincipalType.User && u.Status == EntityStatus.Active
+                                  where pr.RoleId == Platform.AdminRoleId && pr.PrincipalType == PrincipalType.User && u.Status == EntityStatus.Active && u.LockedAt == null
                                         && u.UserType == UserType.IdpUser
                                   select u.Id).ToListAsync(ct);
         return activeAdmins.Contains(userId) && activeAdmins.Count <= 1;

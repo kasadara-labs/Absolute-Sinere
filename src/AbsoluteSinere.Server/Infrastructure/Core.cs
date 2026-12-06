@@ -44,6 +44,8 @@ public sealed class SinereOptions
     public int InviteLifetimeHours { get; set; } = 72;
     public int PasswordResetLifetimeMinutes { get; set; } = 60;
     public int UserImportMaxRows { get; set; } = 1000;
+    /// <summary>Shows "Forgot password?" on the sign-in page when email is configured.</summary>
+    public bool SelfServicePasswordReset { get; set; } = true;
     /// <summary>Lax supports top-level redirect flows; None is only needed for iframe silent auth (not recommended, SI-06).</summary>
     public SameSiteMode SessionCookieSameSite { get; set; } = SameSiteMode.Lax;
 

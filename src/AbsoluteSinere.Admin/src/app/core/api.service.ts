@@ -6,7 +6,7 @@ import {
   ClientUpsert, Dashboard, DeviceAuthorizationInfo, FederationMapping, FederationProviderInfo, FederationProviderUpsert,
   FederationTestResult, KeyInfo, KeyUse, Me, Paged, PermissionInfo, PrincipalResult, PrincipalType, QrLoginInfo, RoleAssignment,
   RoleInfo, SamlIdpInfo, SamlSpDetail, SamlSpUpsert, ScopeInfo, ScopeKind, SecretCreated, SecretInfo, ServicePrincipalInfo,
-  SessionInfo, Settings, Status, UserDetail, UserSummary, UserCreate, UserCreated, UserProfileUpdate, LinkIssued, UserAccess,
+  SessionInfo, Settings, Status, UserDetail, UserSummary, UserCreate, UserCreated, UserProfileUpdate, LinkIssued, LinkDelivery, UserAccess,
   PermissionOverrideChange, ImportResult,
 } from './models';
 
@@ -118,8 +118,8 @@ export class ApiService {
     setType: (id: string, userType: UserType) => this.post<UserSummary>(`/users/${enc(id)}/type`, { userType }),
     create: (body: UserCreate) => this.post<UserCreated>('/users', body),
     update: (id: string, body: UserProfileUpdate) => this.put<unknown>(`/users/${enc(id)}`, body),
-    invite: (id: string) => this.post<LinkIssued>(`/users/${enc(id)}/invite`),
-    resetLink: (id: string) => this.post<LinkIssued>(`/users/${enc(id)}/password-reset`, { mode: 'link' }),
+    invite: (id: string, delivery: LinkDelivery = 'email') => this.post<LinkIssued>(`/users/${enc(id)}/invite`, { delivery }),
+    resetLink: (id: string, delivery: LinkDelivery = 'email') => this.post<LinkIssued>(`/users/${enc(id)}/password-reset`, { mode: 'link', delivery }),
     setTemporaryPassword: (id: string, password: string) => this.post<unknown>(`/users/${enc(id)}/password-reset`, { mode: 'temporary', password }),
     lock: (id: string, reason?: string) => this.post<unknown>(`/users/${enc(id)}/lock`, { reason }),
     unlock: (id: string) => this.post<unknown>(`/users/${enc(id)}/unlock`),

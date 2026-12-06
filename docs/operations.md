@@ -19,6 +19,8 @@
 | `Sinere:AllowNonLocalDevelopment` | no | Development refuses to start with a non-loopback issuer unless this is `true` (prevents running a Development build on a reachable host). |
 | `Sinere:RateLimitScale` | no | Test aid; clamped to 1..1000 and logs a warning when not 1. Leave unset in production. |
 | `Sinere:LocalLoginMaxFailures` / `LocalLoginGlobalMaxFailures` / `LocalLoginLockoutSeconds` | no | 5 failures per (account, source network) throttle that source; 50 failures across all sources lock the account; both for 900 s. An attacker can no longer lock an administrator out from another network. Per-source counters are per instance; the account-wide counter is in SQL Server. |
+| `Sinere:Email:*` | no | SMTP for invite, reset and security emails. See **Email** below. |
+| `Sinere:SelfServicePasswordReset` | no | `true` (default): "Forgot password?" on the sign-in page when email is configured. |
 | `Sinere:SessionCookieSameSite` | no | `Lax` (default). `None` only if iframe silent auth is unavoidable. |
 | lifetimes | no | See `SinereOptions` (`AccessTokenLifetimeSeconds` = 600, `RefreshTokenLifetimeSeconds` = 30 days, `SessionIdleSeconds` = 2 h, ...). |
 
@@ -116,16 +118,40 @@ Local users sign in with a username and password on this identity provider. Fede
 |---|---|---|
 | Create | Admin > Users > New user (wizard) | Password setup: **invite link** (recommended, valid `InviteLifetimeHours` = 72), **temporary password** (must be changed at first sign-in), or later. Roles can be assigned in the wizard. |
 | Bulk import | Admin > Users > Import users | CSV columns: `username` (required), `email, displayName, givenName, familyName, userType, roles` (`Application name/role name;...`). Check first (dry run), then import. Existing usernames are skipped, invalid rows are reported, platform roles cannot be imported. Max `UserImportMaxRows` = 1000 rows. Optional invite link per user, downloadable once as CSV. |
-| Invite | User page > Send invite | One-time link `/invite?token=...`. Issuing a new link cancels the previous one. |
-| Reset password | User page > Reset link | One-time link `/reset-password?token=...`, valid `PasswordResetLifetimeMinutes` = 60. Using it signs the user out everywhere. |
+| Invite | User page > Email invite / Invite link | One-time link `/invite?token=...`. Issuing a new link cancels the previous one. |
+| Reset password | User page > Email reset link / Reset link | One-time link `/reset-password?token=...`, valid `PasswordResetLifetimeMinutes` = 60. Using it signs the user out everywhere. Administrators cannot reset another administrator or auditor (code E5007): those accounts use Forgot password, Change password or `bootstrap-admin`, so every action stays attributable. |
+| Forgot password | `/forgot-password` (sign-in page link) | Needs email. Always the same answer, whatever was entered (no account enumeration); the lookup runs in the background. Username, or an email address that identifies exactly one active local account. At most one email per account every 5 minutes. |
 | Temporary password | User page > Set temporary password | The user must choose a new password at the next sign-in before any session is created (encrypted 10-minute ticket cookie). |
 | Change password | `/password/change` (link on `/account`) | Requires the current password; other sessions and all refresh tokens are revoked. |
 | Lock / unlock | User page | Lock revokes all sessions and refresh tokens and refuses every sign-in method (password, federation, QR, device approval, token refresh) until unlocked. Unlock also clears a temporary failed-sign-in lockout. The last active administrator and your own account cannot be locked. |
 | Edit profile | User page > Edit profile | Local users only (federated profiles are refreshed from the provider at each sign-in). Changing the email clears its verified flag. |
 
-**Link delivery.** Links are shown to the administrator once, to send over a trusted channel. No email is sent: the product only uses Microsoft-maintained packages, and `System.Net.Mail.SmtpClient` is not recommended by Microsoft for new development. Only an HMAC verifier of each link is stored. Opening a link does not consume it (safe against mail scanners); setting the password does, atomically.
+**Link delivery.** With email configured, links are emailed by default and never shown to the administrator (code S5019); "Invite link" / "Reset link" still hands the link over once, for users without an address or when email is down. Without email, links are always handed over. Only an HMAC verifier of each link is stored. Opening a link does not consume it (safe against mail scanners); setting the password does, atomically. Setting a password by any route (link, change, temporary password) and locking the account cancel every other outstanding link of that user.
+
+**Security notifications** (when the user has an email address): password changed (reset link, self-service change, temporary password set by an administrator) and account locked by an administrator.
 
 **Password policy** (NIST SP 800-63B): at least `PasswordMinLength` = 12 characters, at most 256, no composition rules, no common passwords, must not contain the username, name or email local part, at least 4 distinct characters. Hashing: ASP.NET Core Identity `PasswordHasher` (PBKDF2).
+
+## Email
+
+Sent with the built-in `System.Net.Mail.SmtpClient` (no extra package). Microsoft documents it as not recommended for new development because it lacks modern protocols; the limits that matter here: **STARTTLS only** (port 587 or 25; implicit TLS on 465 is refused at startup) and **basic authentication only** (no OAuth2). TLS is always required and the server certificate is validated; there is no plain-text mode.
+
+| Key | Notes |
+|---|---|
+| `Sinere:Email:Enabled` | `true` to send email. |
+| `Sinere:Email:Host`, `Port` | SMTP submission server, default port 587. |
+| `Sinere:Email:Username`, `Password` | Both or neither. **Password from a secret store or environment variable (`Sinere__Email__Password`), never from source.** Development: `dotnet user-secrets`. |
+| `Sinere:Email:FromAddress`, `FromName` | Sender. The mail service must allow the account to send as this address. |
+| `Sinere:Email:TimeoutSeconds` / `MaxAttempts` | 30 s per message; 8 attempts with exponential back-off (30 s doubling, max 1 h). |
+| `Sinere:Email:PickupDirectory` | Development and tests only: writes `.eml` files instead of sending. |
+
+**How it works.** Messages are written to an outbox table (`sinere.EmailMessages`) in the same transaction as the link they carry, so a link is never emailed for a change that rolled back. A background sender on every instance claims rows with a lease (no double sending across instances), sends, and retries failures. The body is encrypted with Data Protection while queued and **wiped once sent or abandoned**; a message is not sent after its link has expired. Rows are deleted after 30 days. Failures are logged (`Email {Id} ({Kind}) attempt N failed`) with the SMTP error, never with the body.
+
+**Check the configuration** (sends one message immediately, outside the outbox, and prints the SMTP error if any):
+
+```powershell
+publish\AbsoluteSinere.Server.exe send-test-email --to you@example.com
+```
 
 ## Roles, permissions and user exceptions
 

@@ -30,7 +30,7 @@ const SECTIONS: readonly FormSection[] = [
           (done)="openUser(c.user.id)" />
         <p class="small muted mt-2"><span class="msg-code">W5004</span> Anyone with this link can set the password. Send it over a trusted channel. It expires {{ c.inviteExpiresAt | dateTime }} and works once.</p>
       } @else {
-        <div class="card"><p>The account is ready.@if (form.controls.mode.value === 'password') { The user must choose a new password at first sign-in. }</p>
+        <div class="card"><p>The account is ready.@if (form.controls.mode.value === 'password') { The user must choose a new password at first sign-in. }@if (c.inviteEmailed) { <span class="msg-code">S5019</span> The invite was emailed to the user. It is valid until {{ c.inviteExpiresAt | dateTime }}. }</p>
           <button type="button" class="btn btn-primary" (click)="openUser(c.user.id)">Open user</button></div>
       }
     } @else {
@@ -71,7 +71,7 @@ const SECTIONS: readonly FormSection[] = [
                   <legend class="label">How will the user get a password?</legend>
                   <div class="stack-sm">
                     <label class="check"><input type="radio" formControlName="mode" value="invite" />
-                      <span><strong>Invite link</strong> (recommended)<br /><span class="small muted">You get a one-time link (valid 72 hours) to send to the user. They choose their own password.</span></span></label>
+                      <span><strong>Invite</strong> (recommended)<br /><span class="small muted">@if (session.emailEnabled()) { The user gets a one-time link by email (valid 72 hours) and chooses their own password. Without an email address, you get the link to send. } @else { You get a one-time link (valid 72 hours) to send to the user. They choose their own password. }</span></span></label>
                     <label class="check"><input type="radio" formControlName="mode" value="password" />
                       <span><strong>Temporary password</strong><br /><span class="small muted">You set a password now. The user must replace it at first sign-in.</span></span></label>
                     <label class="check"><input type="radio" formControlName="mode" value="none" />
@@ -175,7 +175,7 @@ export class UserCreatePage implements HasUnsavedChanges {
     });
   }
 
-  hasUnsavedChanges(): boolean { return this.form.dirty && !this.created(); }
+  hasUnsavedChanges(): boolean { return !!this.created()?.inviteUrl || (this.form.dirty && !this.created()); }
 
   protected modeLabel(m: UserCreateMode): string {
     return m === 'invite' ? 'Invite link (user chooses it)' : m === 'password' ? 'Temporary password (must change at first sign-in)' : 'Set up later';
@@ -211,6 +211,7 @@ export class UserCreatePage implements HasUnsavedChanges {
         this.form.controls.password.reset('');
         this.created.set(res);
         if (res.inviteUrl) this.toast.warning('W5004', 'Copy the invite link now - it is shown only once.');
+        else if (res.inviteEmailed) this.toast.success('S5019', 'Invite emailed to the user.');
         else this.toast.success('S5002', `User ${res.user.username} created.`);
       },
       error: (e: unknown) => {
