@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AbsoluteSinere.Data;
 using AbsoluteSinere.Infrastructure;
 using AbsoluteSinere.Tests.Infrastructure;
@@ -56,17 +58,37 @@ public sealed class EmailTests
         {
             var raw = File.ReadAllText(file);
             if (!raw.Contains(address, StringComparison.OrdinalIgnoreCase)) continue;
-            return raw.Replace("=\r\n", "").Replace("=0D=0A", "\n").Replace("=3D", "=");
+            return DecodeQuotedPrintable(raw);
         }
         throw new AssertFailedException("No mail file for " + address);
     }
 
+    /// <summary>
+    /// Quoted-printable decode that does not depend on line endings: soft breaks may be "=CRLF" or "=LF"
+    /// depending on the platform that wrote the pickup file (Windows vs Linux runners).
+    /// </summary>
+    private static string DecodeQuotedPrintable(string raw)
+    {
+        var unfolded = Regex.Replace(raw, "=\r?\n", "");
+        var bytes = new List<byte>(unfolded.Length);
+        for (var i = 0; i < unfolded.Length; i++)
+        {
+            if (unfolded[i] == '=' && i + 2 < unfolded.Length && Uri.IsHexDigit(unfolded[i + 1]) && Uri.IsHexDigit(unfolded[i + 2]))
+            {
+                bytes.Add(Convert.ToByte(unfolded.Substring(i + 1, 2), 16));
+                i += 2;
+            }
+            else bytes.AddRange(Encoding.UTF8.GetBytes(unfolded[i].ToString()));
+        }
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
+
+    /// <summary>The first link to <paramref name="path"/> in the mail; tokens are base64url, possibly percent-escaped.</summary>
     private static string ExtractLink(string mail, string path)
     {
-        var start = mail.IndexOf(SinereWebFactory.Issuer + path, StringComparison.Ordinal);
-        Assert.IsTrue(start >= 0, "link not found in the mail");
-        var end = mail.IndexOfAny(['\r', '\n', '"', '<', ' '], start);
-        return mail[start..end];
+        var m = Regex.Match(mail, Regex.Escape(SinereWebFactory.Issuer + path) + "[A-Za-z0-9_%-]+");
+        Assert.IsTrue(m.Success, "link not found in the mail");
+        return m.Value;
     }
 
     [TestMethod]
@@ -82,7 +104,7 @@ public sealed class EmailTests
         var mail = MailFor(username + "@example.test");
         StringAssert.Contains(mail, username);
         var link = ExtractLink(mail, "/invite?token=");
-        Assert.AreEqual(HttpStatusCode.OK, (await _f.CreateClient().GetAsync(new Uri(link).PathAndQuery)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await _f.CreateClient().GetAsync(new Uri(link).PathAndQuery)).StatusCode, "emailed link: " + link);
     }
 
     [TestMethod]
