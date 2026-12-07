@@ -26,7 +26,7 @@ public static class AdminFederation
         api.MapPost("/federation/providers", async (HttpContext ctx, ProviderUpsert body, SinereDbContext db, IDataProtectionProvider dp, FederationSchemeManager schemes, IOptions<SinereOptions> o, IConfiguration config, CancellationToken ct) =>
         {
             if (await ValidateAsync(db, body, null, ct) is { } error) return error;
-            if (await OutboundHttp.CheckUrlAsync(body.Authority?.Trim(), OutboundHttp.AllowPrivate(config), ct) is { } authorityError) return Invalid("authority", authorityError);
+            if (await OutboundHttp.CheckUrlAsync(body.Authority.Trim(), OutboundHttp.AllowPrivate(config), ct) is { } authorityError) return Invalid("authority", authorityError);
             var p = new FederationProvider { Name = body.Name.Trim(), DisplayName = body.DisplayName.Trim(), Authority = body.Authority.Trim().TrimEnd('/'), ClientId = body.ClientId.Trim() };
             Apply(p, body, dp);
             db.FederationProviders.Add(p);
@@ -40,7 +40,7 @@ public static class AdminFederation
             var p = await db.FederationProviders.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (p is null) return Results.NotFound();
             if (await ValidateAsync(db, body, id, ct) is { } error) return error;
-            if (await OutboundHttp.CheckUrlAsync(body.Authority?.Trim(), OutboundHttp.AllowPrivate(config), ct) is { } authorityError) return Invalid("authority", authorityError);
+            if (await OutboundHttp.CheckUrlAsync(body.Authority.Trim(), OutboundHttp.AllowPrivate(config), ct) is { } authorityError) return Invalid("authority", authorityError);
             var endpointChanged = !string.Equals(p.Authority, body.Authority.Trim().TrimEnd('/'), StringComparison.Ordinal) || !string.Equals(p.ClientId, body.ClientId.Trim(), StringComparison.Ordinal);
             if (endpointChanged && string.IsNullOrWhiteSpace(body.ClientSecret))
                 return Invalid("clientSecret", "Re-enter the client secret when the authority or client ID changes, so the stored secret is never sent to a different provider.");

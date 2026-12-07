@@ -23,8 +23,12 @@ public sealed class SinereWebFactory : WebApplicationFactory<Program>
         Environment.GetEnvironmentVariable("SINERE_TEST_CONNECTION")
         ?? "Server=TETRUS0023;Database=AbsoluteSinereTestDb;Integrated Security=true;TrustServerCertificate=true;MultipleActiveResultSets=false";
 
-    public SinereWebFactory()
+    private readonly IReadOnlyDictionary<string, string?> _extra;
+
+    /// <param name="extraSettings">Additional host settings (visible before Build(), e.g. Sinere:Email:*).</param>
+    public SinereWebFactory(IReadOnlyDictionary<string, string?>? extraSettings = null)
     {
+        _extra = extraSettings ?? new Dictionary<string, string?>();
         ClientOptions.BaseAddress = new Uri(Issuer);
         ClientOptions.AllowAutoRedirect = false;
         EnsureDatabase();
@@ -53,6 +57,7 @@ public sealed class SinereWebFactory : WebApplicationFactory<Program>
         // Read before Build() in Program.cs, so they must be host settings rather than app configuration.
         builder.UseSetting("Sinere:AllowUnprotectedKeyRing", "true");
         builder.UseSetting("Sinere:NoReverseProxy", "true");
+        foreach (var (key, value) in _extra) builder.UseSetting(key, value);
         builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Sinere"] = ConnectionString,

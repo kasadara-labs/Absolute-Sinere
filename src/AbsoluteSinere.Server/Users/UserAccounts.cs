@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using AbsoluteSinere.Branding;
 using AbsoluteSinere.Data;
 using AbsoluteSinere.Infrastructure;
 using Microsoft.AspNetCore.Identity;
@@ -52,7 +53,8 @@ public sealed record IssuedLink(string Url, DateTimeOffset ExpiresAt);
 public enum TokenRedeemResult { Ok, Invalid, PasswordRejected }
 
 /// <summary>Local account lifecycle: create, invite, reset, change password, administrative lock. Passwords use ASP.NET Core Identity's PBKDF2 hasher.</summary>
-public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, IOptions<SinereOptions> options, SessionService sessions, AuditLog audit, IMemoryCache cache)
+public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, IOptions<SinereOptions> options, SessionService sessions, AuditLog audit, IMemoryCache cache,
+    EmailOutbox outbox, BrandingService branding)
 {
     public static readonly PasswordHasher<User> Hasher = new();
 
@@ -61,16 +63,60 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
     public string? CheckPassword(User user, string? password) =>
         PasswordPolicy.Validate(password, O.PasswordMinLength, user.Username, user.Email, user.DisplayName, user.GivenName, user.FamilyName);
 
-    /// <summary>Issues a one-time link and cancels earlier unused links of the same purpose.</summary>
-    public async Task<IssuedLink> IssueLinkAsync(Guid userId, UserTokenPurpose purpose, string? actor, CancellationToken ct)
+    public const string SelfServiceActor = "self-service";
+
+    /// <summary>True when email is configured; links can then be emailed instead of handed over.</summary>
+    public bool EmailEnabled => outbox.Enabled;
+
+    /// <summary>
+    /// Issues a one-time link and cancels earlier unused links of the same purpose. With <paramref name="email"/> the link is
+    /// queued to the user's address in the same transaction; Emailed is false when it could not be (no email configured or no address).
+    /// </summary>
+    public async Task<(IssuedLink Link, bool Emailed)> IssueLinkAsync(User user, UserTokenPurpose purpose, string? actor, bool email, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        await db.UserTokens.Where(t => t.UserId == userId && t.Purpose == purpose && t.ConsumedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAt, now), ct);
-        var (entity, link) = NewLink(userId, purpose, actor);
-        db.UserTokens.Add(entity);
-        await db.SaveChangesAsync(ct);
-        return link;
+        var product = email ? await ProductNameAsync(ct) : "";
+        var (entity, link) = NewLink(user.Id, purpose, actor);
+        var emailed = false;
+        await db.InTransactionAsync(async c =>
+        {
+            await db.UserTokens.Where(t => t.UserId == user.Id && t.Purpose == purpose && t.ConsumedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAt, now), c);
+            db.UserTokens.Add(entity);
+            emailed = email && QueueLinkEmail(user, purpose, link, product, actor == SelfServiceActor);
+            await db.SaveChangesAsync(c);
+            return true;
+        }, ct);
+        if (emailed) outbox.Flush();
+        return (link, emailed);
+    }
+
+    /// <summary>Adds the link email to the pending changes of this DbContext (caller saves, then calls <see cref="FlushEmail"/>).</summary>
+    public bool QueueLinkEmail(User user, UserTokenPurpose purpose, IssuedLink link, string product, bool selfService = false) =>
+        outbox.Enqueue(db, user.Email, purpose == UserTokenPurpose.Invite
+            ? EmailTemplates.Invite(product, user, link.Url, link.ExpiresAt)
+            : EmailTemplates.PasswordReset(product, user, link.Url, link.ExpiresAt, selfService),
+            purpose == UserTokenPurpose.Invite ? "invite" : "password_reset", user.Id, link.ExpiresAt);
+
+    public void FlushEmail() => outbox.Flush();
+
+    public async Task<string> ProductNameAsync(CancellationToken ct) =>
+        (await branding.GetAsync(ct)).Settings.ProductName is { Length: > 0 } name ? name : "AbsoluteSinere";
+
+    /// <summary>Security notification (best effort: a mail problem never blocks the account change that caused it).</summary>
+    private async Task NotifyAsync(Guid userId, Func<string, User, EmailContent> build, string kind, CancellationToken ct)
+    {
+        if (!outbox.Enabled) return;
+        try
+        {
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+            if (user?.Email is null) return;
+            db.ChangeTracker.Clear();
+            if (!outbox.Enqueue(db, user.Email, build(await ProductNameAsync(ct), user), kind, user.Id)) return;
+            await db.SaveChangesAsync(ct);
+            outbox.Flush();
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException) { db.ChangeTracker.Clear(); }
     }
 
     /// <summary>Creates (but does not save) a link for a user that has no earlier links, e.g. during bulk import.</summary>
@@ -114,11 +160,13 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
             await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.PasswordHash, passwordHash).SetProperty(u => u.PasswordChangedAt, now).SetProperty(u => u.MustChangePassword, false)
                 .SetProperty(u => u.FailedLoginCount, 0).SetProperty(u => u.LockoutEnd, (DateTimeOffset?)null), c);
+            await CancelLinksAsync(user.Id, c);
             // Accepting an invite does not prove email ownership (the link is delivered by an administrator), so EmailVerified is unchanged.
             return true;
         }, ct);
         if (!ok) return (TokenRedeemResult.Invalid, null);
         await sessions.RevokeAllForUserAsync(user.Id, purpose == UserTokenPurpose.Invite ? "invite_accepted" : "password_reset", ct);
+        if (purpose == UserTokenPurpose.PasswordReset) await NotifyAsync(user.Id, (p, u) => EmailTemplates.PasswordChanged(p, u, now), "password_changed", ct);
         audit.Write(AuditEvents.PasswordChanged, targetType: "user", targetId: user.Id.ToString(), details: new { via = purpose.ToString() }, code: Messages.PasswordSet);
         return (TokenRedeemResult.Ok, null);
     }
@@ -133,8 +181,9 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
         await db.SaveChangesAsync(ct);
-        await db.UserTokens.Where(t => t.UserId == user.Id && t.ConsumedAt == null).ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAt, DateTimeOffset.UtcNow), ct);
+        await CancelLinksAsync(user.Id, ct);
         await sessions.RevokeAllForUserAsync(user.Id, "password_reset", ct);
+        await NotifyAsync(user.Id, (p, u) => EmailTemplates.PasswordChanged(p, u, DateTimeOffset.UtcNow), "password_changed", ct);
         return null;
     }
 
@@ -143,9 +192,15 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
     {
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsLocal, ct);
         if (user?.PasswordHash is null || !user.CanSignIn) return (false, Messages.NotLocalUser, null);
+        if (user.LockoutEnd > DateTimeOffset.UtcNow) return (false, Messages.AccountLocked, null);
         if (string.IsNullOrEmpty(current) || Hasher.VerifyHashedPassword(user, user.PasswordHash, current) == PasswordVerificationResult.Failed)
         {
+            // Same account-wide threshold as sign-in, so a hijacked session cannot guess the password without limit.
+            var lockUntil = DateTimeOffset.UtcNow.AddSeconds(O.LocalLoginLockoutSeconds);
+            var max = O.LocalLoginGlobalMaxFailures;
             await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.FailedLoginCount, u => u.FailedLoginCount + 1), ct);
+            await db.Users.Where(u => u.Id == userId && u.FailedLoginCount >= max)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LockoutEnd, lockUntil).SetProperty(u => u.FailedLoginCount, 0), ct);
             return (false, Messages.CurrentPasswordWrong, null);
         }
         if (CheckPassword(user, next) is { } reason) return (false, Messages.PasswordPolicy, reason);
@@ -155,12 +210,14 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
         user.PasswordChangedAt = DateTimeOffset.UtcNow;
         user.FailedLoginCount = 0;
         await db.SaveChangesAsync(ct);
+        await CancelLinksAsync(userId, ct);
         var others = await db.Sessions.Where(s => s.UserId == userId && s.RevokedAt == null && s.Id != keepSessionId).Select(s => s.Id).ToListAsync(ct);
         foreach (var id in others) await sessions.RevokeAsync(id, "password_changed", ct);
         var now = DateTimeOffset.UtcNow;
         await db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now).SetProperty(x => x.RevokedReason, "user_password_changed"), ct);
         audit.Write(AuditEvents.PasswordChanged, targetType: "user", targetId: userId.ToString(), details: new { via = "self_service" }, code: Messages.PasswordChanged);
+        await NotifyAsync(userId, (p, u) => EmailTemplates.PasswordChanged(p, u, now), "password_changed", ct);
         return (true, null, null);
     }
 
@@ -175,9 +232,17 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
         user.MustChangePassword = false;
         user.PasswordChangedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+        await CancelLinksAsync(userId, ct);
         await sessions.RevokeAllForUserAsync(userId, "password_changed", ct);
         audit.Write(AuditEvents.PasswordChanged, targetType: "user", targetId: userId.ToString(), details: new { via = "required_change" }, code: Messages.PasswordChanged);
         return (user, null);
+    }
+
+    /// <summary>Cancels every outstanding invite and reset link of the user (any purpose).</summary>
+    private Task<int> CancelLinksAsync(Guid userId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return db.UserTokens.Where(t => t.UserId == userId && t.ConsumedAt == null).ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAt, now), ct);
     }
 
     public async Task<bool> LockAsync(Guid userId, string? reason, CancellationToken ct)
@@ -185,8 +250,10 @@ public sealed class UserAccountService(SinereDbContext db, SecretHasher hasher, 
         var now = DateTimeOffset.UtcNow;
         var n = await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.LockedAt, now).SetProperty(u => u.LockReason, reason), ct);
         if (n == 0) return false;
+        await CancelLinksAsync(userId, ct); // links issued before the lock must not work again after unlock
         await sessions.RevokeAllForUserAsync(userId, "user_locked", ct);
         InvalidateRoleCache(userId);
+        await NotifyAsync(userId, (p, u) => EmailTemplates.AccountLocked(p, u, now), "account_locked", ct);
         return true;
     }
 

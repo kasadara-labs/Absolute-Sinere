@@ -28,6 +28,7 @@ public sealed class LoginModel(SinereDbContext db, SessionService sessions, Logi
 
     public string? ApplicationName { get; private set; }
     public bool LocalLoginEnabled => options.Value.LocalLoginEnabled;
+    public bool ForgotPasswordAvailable => AbsoluteSinere.Pages.Password.ForgotPasswordModel.IsAvailable(options.Value, HttpContext.RequestServices.GetRequiredService<EmailOutbox>());
     public bool QrAvailable { get; private set; }
     public string? ErrorMessage { get; private set; }
     public string? ErrorCode { get; private set; }

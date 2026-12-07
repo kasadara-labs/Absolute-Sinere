@@ -53,6 +53,10 @@ else
         <div class="field">
             <label asp-for="Password">Password</label>
             <input class="input" asp-for="Password" autocomplete="current-password" required>
+            @if (Model.ForgotPasswordAvailable)
+            {
+                <span class="hint"><a href="/forgot-password">Forgot password?</a></span>
+            }
         </div>
         <button class="btn @(Model.Providers.Count > 0 ? "" : "btn-primary") btn-block btn-lg" type="submit">Sign in</button>
     </form>

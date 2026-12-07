@@ -154,6 +154,23 @@ public static class CommandLine
                 }
                 Console.WriteLine($"Local administrator '{username}' is ready.");
                 return true;
+            case "send-test-email":
+                var to = ArgValue(args, "--to");
+                var mail = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<EmailOptions>>().Value;
+                if (!mail.Enabled) { Console.Error.WriteLine("Email is not enabled (Sinere:Email:Enabled)."); Environment.ExitCode = 2; return true; }
+                if (string.IsNullOrWhiteSpace(to) || !System.Net.Mail.MailAddress.TryCreate(to, out _)) { Console.Error.WriteLine("Usage: send-test-email --to <address>"); Environment.ExitCode = 2; return true; }
+                try
+                {
+                    var server = mail.UsesPickup ? "the pickup directory" : $"{mail.Host}:{mail.Port} (STARTTLS)";
+                    await EmailSender.SendDirectAsync(mail, to, EmailTemplates.Test("AbsoluteSinere", server), CancellationToken.None);
+                    Console.WriteLine($"Test email sent to {to} through {server}.");
+                }
+                catch (Exception ex) when (ex is System.Net.Mail.SmtpException or InvalidOperationException or OperationCanceledException or System.Security.Authentication.AuthenticationException or IOException)
+                {
+                    Console.Error.WriteLine($"Sending failed: {ex.GetType().Name}: {ex.Message}{(ex.InnerException is { } inner ? " | " + inner.Message : "")}");
+                    Environment.ExitCode = 4;
+                }
+                return true;
             default:
                 return false;
         }
@@ -191,6 +208,8 @@ public static class CommandLine
         user.Status = EntityStatus.Active;
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
+        user.LockedAt = null;
+        user.LockReason = null;
         user.PasswordHash = new PasswordHasher<User>().HashPassword(user, password);
         if (!await db.PrincipalRoles.AnyAsync(r => r.PrincipalId == user.Id && r.RoleId == Platform.AdminRoleId))
             db.PrincipalRoles.Add(new PrincipalRole { PrincipalId = user.Id, PrincipalType = PrincipalType.User, RoleId = Platform.AdminRoleId, GrantedBy = "bootstrap" });
@@ -230,6 +249,7 @@ public sealed class CleanupService(IDbContextFactory<SinereDbContext> factory, I
         await db.DeviceAuthorizations.Where(x => x.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
         await db.QrLoginChallenges.Where(x => x.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
         await db.UserTokens.Where(x => x.ExpiresAt < now.AddDays(-7)).ExecuteDeleteAsync(ct);
+        await db.EmailMessages.Where(x => x.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         await db.RefreshTokens.Where(x => x.FamilyExpiresAt < now.AddDays(-1) || (x.ExpiresAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
         await db.Sessions.Where(x => x.AbsoluteExpiresAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         await db.AuditEvents.Where(x => x.Timestamp < now.AddDays(-options.Value.AuditRetentionDays)).ExecuteDeleteAsync(ct);

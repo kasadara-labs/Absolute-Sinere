@@ -1,0 +1,28 @@
+@page "/forgot-password"
+@model AbsoluteSinere.Pages.Password.ForgotPasswordModel
+@{ ViewData["Title"] = "Forgot password"; var done = Messages.Get(Messages.ResetRequested); }
+
+<h1>Forgot your password?</h1>
+@if (Model.Submitted)
+{
+    <div class="alert alert-info" role="status"><div><strong>@done.Title (@Messages.ResetRequested)</strong>@done.Message</div></div>
+    <p class="muted">Nothing arrived after a few minutes? Check your spam folder, or contact your administrator.</p>
+    <p><a class="btn btn-block" href="/login">Back to sign in</a></p>
+}
+else
+{
+    <p class="muted">Enter your username or the email address on your account. We will email you a link to choose a new password.</p>
+    @if (Model.ErrorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert"><div><strong>Check the form (error @Messages.ValidationFailed)</strong>@Model.ErrorMessage</div></div>
+    }
+    <form method="post" novalidate>
+        <div class="field">
+            <label asp-for="Identifier">Username or email</label>
+            <input class="input" asp-for="Identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="320" required
+                   aria-invalid="@(Model.ErrorMessage is null ? "false" : "true")">
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit">Email me a reset link</button>
+    </form>
+    <p class="mt-4"><a href="/login">Back to sign in</a></p>
+}

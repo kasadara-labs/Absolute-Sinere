@@ -1,0 +1,130 @@
+# AbsoluteSinere on Kubernetes (AKS, EKS, GKE, on-premises). See docs/deployment.md.
+# Replace every <...> placeholder. Secrets are created separately (never commit them):
+#   kubectl -n identity create secret generic absolutesinere-secrets \
+#     --from-literal=Sinere__Pepper=<base64 32+ bytes> \
+#     --from-literal=ConnectionStrings__Sinere='<SQL connection string>' \
+#     --from-literal=Sinere__DataProtectionCertificatePassword=<pfx password> \
+#     --from-literal=Sinere__Email__Password=<smtp password>
+#   kubectl -n identity create secret generic absolutesinere-dp-cert --from-file=dataprotection.pfx=<path to pfx>
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: absolutesinere-config
+  namespace: identity
+data:
+  Sinere__Issuer: "https://<login.example.com>"
+  # CIDR of the ingress controller pods (or the node range when the ingress uses hostNetwork).
+  Sinere__KnownNetworks__0: "<10.244.0.0/16>"
+  Sinere__DataProtectionCertificatePath: "/var/run/secrets/absolutesinere/dataprotection.pfx"
+  Sinere__AutoMigrate: "false"
+  Sinere__Email__Enabled: "true"
+  Sinere__Email__Host: "<smtp.example.com>"
+  Sinere__Email__Port: "587"
+  Sinere__Email__Username: "<mailer@example.com>"
+  Sinere__Email__FromAddress: "<mailer@example.com>"
+---
+# Run once per release, before rolling out the Deployment: kubectl apply, wait for completion, then update the Deployment.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: absolutesinere-migrate-1-0-0
+  namespace: identity
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/kasadara-labs/absolute-sinere@sha256:<digest from the release notes>
+          args: ["migrate"]
+          envFrom:
+            - configMapRef: { name: absolutesinere-config }
+            - secretRef: { name: absolutesinere-secrets }
+          volumeMounts:
+            - { name: dp-cert, mountPath: /var/run/secrets/absolutesinere, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+      volumes:
+        - name: dp-cert
+          secret: { secretName: absolutesinere-dp-cert }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: absolutesinere
+  namespace: identity
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: absolutesinere }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app: absolutesinere }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: absolutesinere
+          image: ghcr.io/kasadara-labs/absolute-sinere@sha256:<digest from the release notes>
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: absolutesinere-config }
+            - secretRef: { name: absolutesinere-secrets }
+          volumeMounts:
+            - { name: dp-cert, mountPath: /var/run/secrets/absolutesinere, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: dp-cert
+          secret: { secretName: absolutesinere-dp-cert }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: absolutesinere
+  namespace: identity
+spec:
+  selector: { app: absolutesinere }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+# TLS terminates at the ingress. The issuer host must match Sinere__Issuer.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: absolutesinere
+  namespace: identity
+spec:
+  ingressClassName: <nginx>
+  tls:
+    - hosts: ["<login.example.com>"]
+      secretName: <login-example-com-tls>
+  rules:
+    - host: "<login.example.com>"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: absolutesinere, port: { name: http } }

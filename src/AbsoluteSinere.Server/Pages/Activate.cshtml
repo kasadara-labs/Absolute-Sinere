@@ -25,6 +25,7 @@ else if (Model.Pending is { } p)
     <dl class="kv mt-4">
         <dt>Application</dt><dd><strong>@p.Client.DisplayName</strong></dd>
         <dt>Requested</dt><dd class="num">@p.Authorization.CreatedAt.ToString("u")</dd>
+        <dt>Requested from</dt><dd>@Model.DeviceSummary<span class="muted small"> | IP @(p.Authorization.RequestIp ?? "unknown")</span></dd>
         <dt>Expires</dt><dd class="num">@p.Authorization.ExpiresAt.ToString("u")</dd>
     </dl>
     <h2>It will be able to</h2>
@@ -34,6 +35,10 @@ else if (Model.Pending is { } p)
             <li>@(s.Description ?? s.Name) <span class="muted small">(@s.Name)</span></li>
         }
     </ul>
+    @if (Model.DifferentNetwork)
+    {
+        <div class="alert alert-warning" role="note"><div><strong>Different network</strong>The device asked for access from a different network than the one you are on now. That is normal for a TV or a remote server, but if you did not start this request, choose Deny.</div></div>
+    }
     @if (!p.Client.DeviceCodeTrusted)
     {
         <div class="alert alert-warning" role="note"><div><strong>Unverified application (@Messages.UnverifiedAppWarning)</strong>Only continue if you started this request yourself on a device you control.</div></div>

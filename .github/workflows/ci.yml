@@ -1,0 +1,66 @@
+# Build and test on every pull request and on main. Also called by release.yml before anything is published.
+# Only GitHub-maintained actions and Microsoft images are used. Pin actions to commit SHAs if your policy requires it.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/AbsoluteSinere.Admin/package-lock.json
+
+      - name: Admin portal - install, audit, test, build
+        working-directory: src/AbsoluteSinere.Admin
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npx ng test --watch=false
+          npx ng build --configuration production
+
+      - name: Start SQL Server for the integration tests
+        run: |
+          # Throwaway database server for this job only; the password is generated per run and masked in logs.
+          pw="$(openssl rand -base64 24 | tr -d '/+=')Aa1!"
+          echo "::add-mask::$pw"
+          docker run -d --name sql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$pw" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+          echo "SINERE_TEST_CONNECTION=Server=localhost,1433;Database=AbsoluteSinereTestDb;User Id=sa;Password=$pw;TrustServerCertificate=true;MultipleActiveResultSets=false" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do
+            if docker exec sql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$pw" -C -Q "SELECT 1" > /dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          docker logs sql
+          exit 1
+
+      - name: Build (warnings as errors)
+        run: dotnet build AbsoluteSinere.slnx -c Release -warnaserror
+
+      - name: Check for vulnerable packages
+        run: |
+          dotnet list AbsoluteSinere.slnx package --vulnerable --include-transitive | tee vulnerable.txt
+          if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
+
+      - name: Test
+        run: dotnet test tests/AbsoluteSinere.Tests -c Release --no-build

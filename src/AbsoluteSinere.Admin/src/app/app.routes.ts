@@ -35,7 +35,7 @@ export const routes: Routes = [
   { path: 'users/app', title: 'App users', data: { userType: 'AppUser' }, loadComponent: () => import('./features/users/user-list').then(m => m.UserListPage) },
   { path: 'users/new', title: 'New user', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/users/user-create').then(m => m.UserCreatePage) },
   { path: 'users/import', title: 'Import users', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/users/user-import').then(m => m.UserImportPage) },
-  { path: 'users/:id', title: 'User', loadComponent: () => import('./features/users/user-detail').then(m => m.UserDetailPage) },
+  { path: 'users/:id', title: 'User', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/users/user-detail').then(m => m.UserDetailPage) },
 
   { path: 'roles', title: 'Roles and permissions', loadComponent: () => import('./features/roles/roles').then(m => m.RolesPage) },
   { path: 'roles/:id', title: 'Role', loadComponent: () => import('./features/roles/role-detail').then(m => m.RoleDetailPage) },

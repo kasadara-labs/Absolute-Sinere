@@ -38,7 +38,7 @@ const MAX_BYTES = 1_900_000;
               <textarea id="imp-text" class="textarea mono" rows="8" spellcheck="false" [value]="csv()" (input)="setCsv($event)"></textarea>
             </div>
             <label class="check"><input type="checkbox" [checked]="sendInvites()" (change)="sendInvites.set(!sendInvites())" />
-              <span>Create an invite link for every new user<br /><span class="small muted">Links are valid 72 hours and appear in the result file. Without them, send invites later from each user page.</span></span></label>
+              <span>Invite every new user<br /><span class="small muted">@if (session.emailEnabled()) { Users with an email address get the invite by email. Links for the others appear in the result file. } @else { Links appear in the result file. } Invites are valid 72 hours. Without them, send invites later from each user page.</span></span></label>
             @if (error(); as e) { <p class="error-text" role="alert"><app-icon name="alert" [size]="14" /> {{ e }}</p> }
             <div class="btn-row stepper-actions">
               <button type="button" class="btn btn-primary" (click)="validate()" [disabled]="busy() || !csv().trim()">{{ busy() ? 'Checking...' : 'Check file' }}</button>
@@ -87,7 +87,7 @@ const MAX_BYTES = 1_900_000;
           <td>{{ r.username || '-' }}</td>
           <td><span class="badge" [class.badge-success]="r.status === 'created' || r.status === 'valid'" [class.badge-error]="r.status === 'error'"
             [class.badge-warning]="r.status === 'skipped'">{{ statusLabel(r.status) }}</span></td>
-          <td class="small">{{ r.message || (r.inviteUrl ? 'Invite link created' : '') }}</td>
+          <td class="small">{{ r.message || (r.inviteUrl ? 'Invite link created' : r.emailed ? 'Invite emailed' : '') }}</td>
         </ng-template>
       </app-data-table>
     </ng-template>`,
@@ -162,7 +162,7 @@ export class UserImportPage implements HasUnsavedChanges {
       if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
       return `"${s.replace(/"/g, '""')}"`;
     };
-    const lines = ['row,username,result,details,inviteUrl', ...rows.map(r => [r.row, r.username, r.status, r.message, r.inviteUrl].map(esc).join(','))];
+    const lines = ['row,username,result,details,inviteUrl', ...rows.map(r => [r.row, r.username, r.status, r.message ?? (r.emailed ? 'Invite emailed' : ''), r.inviteUrl].map(esc).join(','))];
     const url = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' }));
     const a = document.createElement('a');
     a.href = url;

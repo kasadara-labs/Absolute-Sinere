@@ -61,6 +61,15 @@ Enabling requires a key (E5001 with errors.idTokenEncryptionKey / errors.accessT
 
 `GET /saml/metadata?download=1` returns the same signed XML with `Content-Disposition: attachment; filename="idp-metadata.xml"`. `GET /api/admin/saml/idp` adds `downloadUrl`.
 
+## Email delivery (2026-12-06)
+
+- `GET /api/admin/me` adds `emailEnabled`.
+- `POST /users/{id}/invite` accepts an optional body `{ "delivery": "email" | "link" }`; `POST /users/{id}/password-reset` (mode `link`) accepts `delivery` too. Default is `email` when email is configured. An emailed response is `{ "emailed": true, "expiresAt", "code": "S5019" }` with no `url`; otherwise `{ "url", "expiresAt", "code" }` as before (also when the user has no email address).
+- `POST /users` (mode `invite`) accepts `delivery`; the response adds `inviteEmailed`, and `inviteUrl` is null when emailed.
+- `POST /users/import` accepts `delivery`; result rows add `emailed`.
+- Invite and password reset for another holder of a platform role return 400 `E5007`.
+- `GET /users?q=` longer than 200 characters returns 400 `E5001`.
+
 ## User management (2026-11-21)
 
 | Method | Path | Body / query | Result |

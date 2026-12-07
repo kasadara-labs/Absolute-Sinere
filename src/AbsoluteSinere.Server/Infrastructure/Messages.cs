@@ -90,6 +90,8 @@ public static class Messages
     public const string UserUnlocked = "S5016";
     public const string ImportCompleted = "S5017";
     public const string PermissionsOverridden = "S5018";
+    public const string LinkEmailed = "S5019";
+    public const string ResetRequested = "I1003";
     public const string ImportInvalid = "E5008";
     public const string NotLocalUser = "E5009";
     public const string LinkIsSecret = "W5004";
@@ -128,6 +130,7 @@ public static class Messages
         new(PasswordChangeRequired, MessageSeverity.Warning, "Sign-in", "New password required", "Choose a new password to continue.", "Set when an administrator gives a temporary password."),
         new(PasswordChanged, MessageSeverity.Success, "Sign-in", "Password changed", "Your password was changed. Other sessions were signed out."),
         new(PasswordSet, MessageSeverity.Success, "Sign-in", "Password set", "Your password is set. Sign in to continue."),
+        new(ResetRequested, MessageSeverity.Info, "Sign-in", "Check your email", "If the account exists and has an email address, a reset link is on its way. It expires soon, so use it promptly."),
         new(SignedOut, MessageSeverity.Success, "Sign-in", "Signed out", "Your session on this browser has ended."),
         new(SignInSucceeded, MessageSeverity.Success, "Sign-in", "Signed in", "You are signed in."),
         new(SharedDeviceWarning, MessageSeverity.Warning, "Sign-in", "Shared device", "On shared devices, also close the browser after signing out."),
@@ -184,6 +187,7 @@ public static class Messages
         new(UserUnlocked, MessageSeverity.Success, "Administration", "Account unlocked", "The user can sign in again."),
         new(ImportCompleted, MessageSeverity.Success, "Administration", "Import finished", "Users were created. Rows with errors or existing usernames were skipped."),
         new(PermissionsOverridden, MessageSeverity.Success, "Administration", "Permissions saved", "The user's permission exceptions were saved. New tokens use them."),
+        new(LinkEmailed, MessageSeverity.Success, "Administration", "Link emailed", "The one-time link was emailed to the user. It is not shown to administrators."),
         new(ImportInvalid, MessageSeverity.Error, "Administration", "Import has errors", "Some rows are invalid. Fix them or import only the valid rows."),
         new(NotLocalUser, MessageSeverity.Error, "Administration", "Not a local account", "Passwords are managed by the user's sign-in provider.", "Password actions apply to local accounts only. Lock and permissions apply to every user."),
         new(LinkIsSecret, MessageSeverity.Warning, "Administration", "Link is a secret", "Anyone with this link can set the user's password. It is shown only once."),
@@ -200,7 +204,7 @@ public static class Messages
         new(ApiKeyInvalid, MessageSeverity.Error, "API keys", "API key rejected", "The API key is invalid, expired or revoked.", null, 401),
 
         new(Unexpected, MessageSeverity.Error, "System", "Something went wrong", "We could not complete your request.", "See the server logs for the correlation ID shown with the error.", 500),
-        new(RateLimited, MessageSeverity.Error, "System", "Too many requests", "Too many requests. Wait a minute and try again.", "Rate limits are per client IP; configure Sinere:KnownProxies behind a proxy.", 429),
+        new(RateLimited, MessageSeverity.Error, "System", "Too many requests", "Too many requests. Wait a minute and try again.", "Rate limits are per client IP; configure Sinere:KnownProxies or Sinere:KnownNetworks behind a proxy.", 429),
         new(Unavailable, MessageSeverity.Error, "System", "Service unavailable", "The service is temporarily unavailable.", null, 503),
     }.ToFrozenDictionary(m => m.Code, StringComparer.Ordinal);
 

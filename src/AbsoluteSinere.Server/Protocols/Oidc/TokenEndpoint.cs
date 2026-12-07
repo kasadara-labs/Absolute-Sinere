@@ -188,14 +188,16 @@ public sealed class TokenEndpoint(
         if (row.ExpiresAt <= now || row.Status == CrossDeviceStatus.Expired) return Error(OAuthErrors.ExpiredToken, "The device code has expired.");
         if (row.Status == CrossDeviceStatus.Denied) return Error(OAuthErrors.AccessDenied, "The user denied the request.");
 
-        // Polling-rate enforcement (RFC 8628 section 3.5): slow_down adds 5 seconds to the interval.
-        if (row.LastPolledAt is { } last && now - last < TimeSpan.FromSeconds(row.IntervalSeconds))
+        // Polling-rate enforcement (RFC 8628 section 3.5), check-and-set in one statement so parallel polls cannot bypass it.
+        var onTime = await db.DeviceAuthorizations.Where(d => d.Id == row.Id && (d.LastPolledAt == null || d.LastPolledAt <= now.AddSeconds(-d.IntervalSeconds)))
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.LastPolledAt, now), ct);
+        if (onTime != 1)
         {
-            await db.DeviceAuthorizations.Where(d => d.Id == row.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.IntervalSeconds, d => d.IntervalSeconds + 5).SetProperty(d => d.LastPolledAt, now), ct);
+            // slow_down adds 5 seconds to the interval (capped, so a misbehaving client cannot overflow it).
+            await db.DeviceAuthorizations.Where(d => d.Id == row.Id && d.IntervalSeconds < 60)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.IntervalSeconds, d => d.IntervalSeconds + 5), ct);
             return Error(OAuthErrors.SlowDown, null);
         }
-        await db.DeviceAuthorizations.Where(d => d.Id == row.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.LastPolledAt, now), ct);
 
         if (row.Status is CrossDeviceStatus.Pending or CrossDeviceStatus.Scanned) return Error(OAuthErrors.AuthorizationPending, null);
         if (row.Status != CrossDeviceStatus.Approved || row.UserId is null) return Fail(client, "invalid device authorization state");
@@ -207,6 +209,8 @@ public sealed class TokenEndpoint(
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == row.UserId, ct);
         if (user is null || !user.CanSignIn) return Fail(client, "user is not active");
+        // The approving sign-in must still be valid when the device redeems (a user who signs out after a mistaken approval stops the grant).
+        if (row.SessionId is { } approvingSession && !await sessions.IsActiveAsync(approvingSession, row.UserId.Value, ct)) return Fail(client, "approving session ended");
 
         IssuedTokens issued;
         try

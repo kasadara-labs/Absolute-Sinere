@@ -104,7 +104,7 @@ All findings were addressed in migration `SecurityAuditFixes` and the accompanyi
 | A-L18 | Fixed | Testing branch removed (tests use explicit opt-outs); Development requires a loopback issuer. |
 | A-L19 | Fixed | Unique filtered index on Active key per use; rebuild skipped when unchanged; old snapshots disposed; warning for keys expiring within 30 days. |
 | A-L20 | Fixed | HSTS 365 days + includeSubDomains; KnownProxies mandatory outside Development unless NoReverseProxy. |
-| A-L21 | Partly fixed | `.dockerignore` added; build fails when the admin portal was not built. Digest pinning and a node build stage are documented, not automated. |
+| A-L21 | Fixed | `.dockerignore` added; build fails when the admin portal was not built. The release workflow builds the admin portal and image from a tag on main after full CI, and publishes the image digest for deployment by digest. |
 | A-L22 | Fixed | Health endpoints rate-limited, optional `HealthHost`. |
 | A-L23 | Fixed | No-echo password input; `--force` required to convert a non-local user. |
 | A-L24 | Fixed | Dedicated Export/Search limiters, OFFSET capped, request size limit on logo upload. |
@@ -118,3 +118,22 @@ All findings were addressed in migration `SecurityAuditFixes` and the accompanyi
 | A-I8 | Fixed | Export no longer writes an audit row. |
 | A-I9 | Fixed | Length validation, 404 for unknown keys, strict support-email format. |
 | A-I10 | Fixed | Existence checked before removing role links. |
+
+## Follow-up review 2026-12-06 (features added after this audit)
+
+Scope: local user management (invite/reset links, temporary passwords, lock, CSV import, permission exceptions), the RFC 8628 device flow, locked-user enforcement, and the new admin portal screens. No High findings. All findings below are fixed, with regression tests in `Users/SecurityReviewFixesTests.cs`.
+
+| ID | Severity | Finding | Fix |
+|---|---|---|---|
+| R-M1 | Medium | Locked administrators counted as active in last-admin checks, so mutual locks could leave no administrator able to sign in; `bootstrap-admin` did not clear the lock. | Last-admin check ignores locked users; `bootstrap-admin` clears `LockedAt`/`LockReason`. |
+| R-M2 | Medium | Redeeming one link, or changing the password, left other outstanding links valid (an old leaked invite could reset a new password). | Every password set and every lock cancels all outstanding links of the user. |
+| R-L1 | Low | Links issued before a lock worked again after unlock. | Covered by R-M2 (lock cancels links). |
+| R-L2 | Low | An administrator could reset another administrator's password and act as them (attribution lost). | Reset, temporary password and invite are refused for other platform role holders (E5007). |
+| R-L3 | Low | Wrong current passwords on Change password never locked the account. | Same account-wide threshold and lockout as sign-in. |
+| R-L4 | Low | Device grant redeemed after the approving session ended. | Redemption requires the approving session to be active. Device refresh tokens are intentionally not bound to the browser session (a TV stays signed in after the phone signs out); revoke them with the user's sessions. |
+| R-L5 | Low | Device `slow_down` check was read-then-write (parallel polls bypassed it). | Single conditional update; interval growth capped at 60 s. |
+| R-L6 | Low | /activate showed no request origin; wrong codes limited per IP only. | Shows device and IP with a different-network warning; 20 wrong codes per user per hour. |
+| R-L7 | Low | Admin search accepted unbounded `q`. | 200-character limit. |
+| R-L8 | Low | Portal: no confirmation for unlock or for replacing a pending invite; one-time links and unsaved permission exceptions could be lost on navigation. | Confirmations added; unsaved-changes guard covers the create page and the user page. |
+
+Accepted residual risks: access tokens are self-contained and stay valid at resource servers until they expire after a lock (max 3600 s; userinfo and refresh are refused at once); per-instance session caches converge within 10 s.

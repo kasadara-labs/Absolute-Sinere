@@ -13,6 +13,8 @@ export class SessionService {
   readonly me = signal<Me | null>(null);
   readonly error = signal<ApiError | null>(null);
   readonly canWrite = computed(() => this.me()?.canWrite === true);
+  /** The server can email invite and reset links (Sinere:Email configured). */
+  readonly emailEnabled = computed(() => this.me()?.emailEnabled === true);
 
   load(): void {
     this.state.set('loading');

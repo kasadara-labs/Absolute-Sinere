@@ -15,6 +15,7 @@ public sealed class SinereDbContext(DbContextOptions<SinereDbContext> options) :
     public DbSet<ExternalIdentity> ExternalIdentities => Set<ExternalIdentity>();
     public DbSet<UserToken> UserTokens => Set<UserToken>();
     public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
+    public DbSet<AbsoluteSinere.Infrastructure.EmailMessage> EmailMessages => Set<AbsoluteSinere.Infrastructure.EmailMessage>();
     public DbSet<ServicePrincipal> ServicePrincipals => Set<ServicePrincipal>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Permission> Permissions => Set<Permission>();
@@ -101,6 +102,18 @@ public sealed class SinereDbContext(DbContextOptions<SinereDbContext> options) :
             e.HasMany(x => x.ExternalIdentities).WithOne(x => x.User).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        b.Entity<AbsoluteSinere.Infrastructure.EmailMessage>(e =>
+        {
+            e.Property(x => x.ToAddress).HasMaxLength(320);
+            e.Property(x => x.BodyProtected).HasMaxLength(-1);
+            e.Property(x => x.Subject).HasMaxLength(300);
+            e.Property(x => x.Kind).HasMaxLength(40);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.LastError).HasMaxLength(500);
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            e.HasIndex(x => x.LockId);
+            e.HasIndex(x => x.CreatedAt);
+        });
         b.Entity<UserToken>(e =>
         {
             e.Property(x => x.Purpose).HasConversion<string>().HasMaxLength(32);
