@@ -1,0 +1,89 @@
+# Release on a version tag (vMAJOR.MINOR.PATCH) that points at a commit on main:
+#   1. full CI (ci.yml)
+#   2. container image -> ghcr.io/kasadara-labs/absolute-sinere:<version> (deploy by the digest in the release notes)
+#   3. framework-dependent package for IIS and Azure App Service -> GitHub release asset (+ SHA-256)
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # create the GitHub release
+      packages: write   # push to GitHub Container Registry
+    env:
+      IMAGE: ghcr.io/kasadara-labs/absolute-sinere
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version and provenance checks
+        run: |
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          # Releases come from main only.
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Tag $GITHUB_REF_NAME is not on main."; exit 1; }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/AbsoluteSinere.Admin/package-lock.json
+
+      - name: Build admin portal
+        working-directory: src/AbsoluteSinere.Admin
+        run: |
+          npm ci
+          npx ng build --configuration production
+
+      - name: Package for IIS and Azure App Service
+        run: |
+          # Portable, framework-dependent: runs on Windows (IIS, ASP.NET Core 10 Hosting Bundle) and Linux App Service.
+          dotnet publish src/AbsoluteSinere.Server/AbsoluteSinere.Server.csproj -c Release -o "out/absolutesinere-$VERSION" \
+            -p:Version="$VERSION" -p:UseAppHost=false
+          test -f "out/absolutesinere-$VERSION/web.config"
+          test -f "out/absolutesinere-$VERSION/wwwroot/admin/index.html"
+          rm -f "out/absolutesinere-$VERSION/appsettings.Development.json"
+          (cd out && zip -qr "../absolutesinere-$VERSION.zip" "absolutesinere-$VERSION")
+          sha256sum "absolutesinere-$VERSION.zip" > "absolutesinere-$VERSION.zip.sha256"
+
+      - name: Build and push container image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build --pull --build-arg VERSION="$VERSION" -t "$IMAGE:$VERSION" .
+          docker push "$IMAGE:$VERSION"
+          echo "DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")" >> "$GITHUB_ENV"
+          docker logout ghcr.io
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > notes.md <<EOF
+          ## AbsoluteSinere $VERSION
+
+          **Container image (deploy by digest):** \`$DIGEST\`
+
+          **IIS / Azure App Service package:** \`absolutesinere-$VERSION.zip\` (SHA-256 in the \`.sha256\` asset)
+
+          Before starting the new version, run the database migration: \`migrate\` (see docs/deployment.md).
+          EOF
+          gh release create "$GITHUB_REF_NAME" "absolutesinere-$VERSION.zip" "absolutesinere-$VERSION.zip.sha256" \
+            --title "AbsoluteSinere $VERSION" --notes-file notes.md --verify-tag

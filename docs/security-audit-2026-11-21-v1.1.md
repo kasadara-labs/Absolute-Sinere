@@ -104,7 +104,7 @@ All findings were addressed in migration `SecurityAuditFixes` and the accompanyi
 | A-L18 | Fixed | Testing branch removed (tests use explicit opt-outs); Development requires a loopback issuer. |
 | A-L19 | Fixed | Unique filtered index on Active key per use; rebuild skipped when unchanged; old snapshots disposed; warning for keys expiring within 30 days. |
 | A-L20 | Fixed | HSTS 365 days + includeSubDomains; KnownProxies mandatory outside Development unless NoReverseProxy. |
-| A-L21 | Partly fixed | `.dockerignore` added; build fails when the admin portal was not built. Digest pinning and a node build stage are documented, not automated. |
+| A-L21 | Fixed | `.dockerignore` added; build fails when the admin portal was not built. The release workflow builds the admin portal and image from a tag on main after full CI, and publishes the image digest for deployment by digest. |
 | A-L22 | Fixed | Health endpoints rate-limited, optional `HealthHost`. |
 | A-L23 | Fixed | No-echo password input; `--force` required to convert a non-local user. |
 | A-L24 | Fixed | Dedicated Export/Search limiters, OFFSET capped, request size limit on logo upload. |

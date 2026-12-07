@@ -13,6 +13,7 @@
 | `Sinere:ProtectKeysWithDpapi` | alternative | Windows single-host only: encrypts the key ring with machine DPAPI. |
 | `Sinere:AllowUnprotectedKeyRing` | no | Explicit opt-out of key-ring encryption (logs a warning on every start). A database backup alone then decrypts signing keys and federation secrets: do not use in production. |
 | `Sinere:KnownProxies` | **yes outside Development** (or `NoReverseProxy`) | IPs of trusted reverse proxies (X-Forwarded-For/Proto). Startup fails outside Development when empty, unless `Sinere:NoReverseProxy=true`. |
+| `Sinere:KnownNetworks` | alternative to `KnownProxies` | CIDR ranges of trusted proxies without fixed IPs, e.g. `10.244.0.0/16` for a Kubernetes ingress pod range. Trust only ranges that nothing but your proxy can connect from. |
 | `Sinere:NoReverseProxy` | no | Declares that Kestrel terminates TLS directly (no proxy), satisfying the check above. |
 | `Sinere:AllowPrivateNetworkOutbound` | no | `false` (default): every outbound call (SAML metadata import, federation discovery/token/JWKS) is refused when the connected IP is loopback, private, link-local, CGNAT, benchmark, NAT64/6to4 or multicast, and redirects are never followed. Set `true` only for an on-premises IdP on a private network. |
 | `Sinere:HealthHost` | no | When set, `/health/*` answers only for this host name (bind an internal name/port for probes). Health endpoints are rate-limited either way. |
@@ -39,6 +40,9 @@ Without `SINERE_BOOTSTRAP_PASSWORD` the password is read without echo. `bootstra
 The bootstrap administrator is a **break-glass** local account. Configure federation (Entra ID / Okta) for everyday administrators, assign them `platform.admin`, and keep the local account sealed.
 
 ## Hosting
+
+Step-by-step deployment for Docker, IIS, Azure App Service, Azure Container Apps and Kubernetes, plus the release checklist: [deployment.md](deployment.md).
+
 
 - **IIS:** install the ASP.NET Core 10 Hosting Bundle; the app pool identity needs DB access (Windows auth) and read access to the publish folder. Enable HTTPS only.
 - **Containers:** see `Dockerfile` (Microsoft base images). Mount the Data Protection key ring via the database (default) and provide configuration via environment variables.

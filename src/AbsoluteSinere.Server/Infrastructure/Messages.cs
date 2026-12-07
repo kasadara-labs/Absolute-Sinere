@@ -204,7 +204,7 @@ public static class Messages
         new(ApiKeyInvalid, MessageSeverity.Error, "API keys", "API key rejected", "The API key is invalid, expired or revoked.", null, 401),
 
         new(Unexpected, MessageSeverity.Error, "System", "Something went wrong", "We could not complete your request.", "See the server logs for the correlation ID shown with the error.", 500),
-        new(RateLimited, MessageSeverity.Error, "System", "Too many requests", "Too many requests. Wait a minute and try again.", "Rate limits are per client IP; configure Sinere:KnownProxies behind a proxy.", 429),
+        new(RateLimited, MessageSeverity.Error, "System", "Too many requests", "Too many requests. Wait a minute and try again.", "Rate limits are per client IP; configure Sinere:KnownProxies or Sinere:KnownNetworks behind a proxy.", 429),
         new(Unavailable, MessageSeverity.Error, "System", "Service unavailable", "The service is temporarily unavailable.", null, 503),
     }.ToFrozenDictionary(m => m.Code, StringComparer.Ordinal);
 

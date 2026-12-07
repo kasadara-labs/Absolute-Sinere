@@ -162,11 +162,14 @@ services.AddRateLimiter(o =>
 services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    // Trusted proxies must be configured explicitly (Sinere:KnownProxies); none are trusted by default.
+    // Trusted proxies must be configured explicitly (Sinere:KnownProxies / Sinere:KnownNetworks); none are trusted by default.
     o.KnownProxies.Clear();
     o.KnownIPNetworks.Clear();
     foreach (var proxy in config.GetSection("Sinere:KnownProxies").Get<string[]>() ?? [])
         o.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+    // CIDR ranges for proxies without fixed addresses (Kubernetes ingress pods, Azure Container Apps, App Service front ends).
+    foreach (var network in config.GetSection("Sinere:KnownNetworks").Get<string[]>() ?? [])
+        o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
 });
 
 services.AddHealthChecks().AddDbContextCheck<SinereDbContext>("database", tags: ["ready"]);
@@ -203,8 +206,9 @@ if (keyRingWarning is not null) app.Logger.LogWarning("{Warning}", keyRingWarnin
 if (app.Configuration.GetValue("Sinere:RateLimitScale", 1) > 1) app.Logger.LogWarning("Sinere:RateLimitScale is above 1; rate limits are relaxed.");
 // A-L20 / L7: behind a proxy the trusted proxies must be configured; direct exposure must be declared explicitly.
 if (!app.Environment.IsDevelopment()
-    && (app.Configuration.GetSection("Sinere:KnownProxies").Get<string[]>() ?? []).Length == 0 && !app.Configuration.GetValue("Sinere:NoReverseProxy", false))
-    throw new InvalidOperationException("Configure Sinere:KnownProxies, or set Sinere:NoReverseProxy=true when Kestrel terminates TLS directly.");
+    && (app.Configuration.GetSection("Sinere:KnownProxies").Get<string[]>() ?? []).Length == 0
+    && (app.Configuration.GetSection("Sinere:KnownNetworks").Get<string[]>() ?? []).Length == 0 && !app.Configuration.GetValue("Sinere:NoReverseProxy", false))
+    throw new InvalidOperationException("Configure Sinere:KnownProxies or Sinere:KnownNetworks, or set Sinere:NoReverseProxy=true when Kestrel terminates TLS directly.");
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
